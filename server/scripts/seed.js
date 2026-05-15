@@ -31,6 +31,7 @@ const Admin = require('../src/models/Admin');
 const Setting = require('../src/models/Setting');
 const Category = require('../src/models/Category');
 const Skill = require('../src/models/Skill');
+const { DEFAULT_PLATFORM_FEE_PERCENT, DEFAULT_MIN_WITHDRAWAL_AMOUNT } = require('../src/lib/settings');
 
 const PASSWORD = 'helpo1234';
 
@@ -148,8 +149,8 @@ async function main() {
 
   await Setting.create({
     key: 'global',
-    platformFeePercent: Number(process.env.PLATFORM_FEE_PERCENT) || 10,
-    minWithdrawalAmount: Number(process.env.MIN_WITHDRAWAL_AMOUNT) || 10,
+    platformFeePercent: DEFAULT_PLATFORM_FEE_PERCENT,
+    minWithdrawalAmount: DEFAULT_MIN_WITHDRAWAL_AMOUNT,
   });
 
   // Slugs match the strings the existing demo orders already use as

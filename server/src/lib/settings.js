@@ -1,20 +1,27 @@
 /**
- * Read platform settings, with sensible env-var fallbacks. The wallet/escrow
- * code will eventually read from here instead of process.env directly.
+ * Read platform settings. These are owned by the Admin dashboard — the only
+ * place to change them is /admin/settings. The constants below are bootstrap
+ * fallbacks used when the Settings doc hasn't been seeded yet (e.g. fresh
+ * deploy before `npm run seed`). Once an admin saves a value, that takes over.
  *
- * Returns: { platformFeePercent, minWithdrawalAmount }.
+ * Wallet/escrow code should always read through `getSettings()` rather than
+ * touching the model or these constants directly.
  */
 const Setting = require('../models/Setting');
 
-const ENV_FEE = () => Number(process.env.PLATFORM_FEE_PERCENT) || 10;
-const ENV_MIN_W = () => Number(process.env.MIN_WITHDRAWAL_AMOUNT) || 10;
+const DEFAULT_PLATFORM_FEE_PERCENT = 10;   // % of agreed commission HELPO keeps
+const DEFAULT_MIN_WITHDRAWAL_AMOUNT = 10;  // $ a Helper must accrue before withdrawing
 
 async function getSettings() {
   const doc = await Setting.findOne({ key: 'global' }).lean();
   return {
-    platformFeePercent: doc?.platformFeePercent ?? ENV_FEE(),
-    minWithdrawalAmount: doc?.minWithdrawalAmount ?? ENV_MIN_W(),
+    platformFeePercent: doc?.platformFeePercent ?? DEFAULT_PLATFORM_FEE_PERCENT,
+    minWithdrawalAmount: doc?.minWithdrawalAmount ?? DEFAULT_MIN_WITHDRAWAL_AMOUNT,
   };
 }
 
-module.exports = { getSettings };
+module.exports = {
+  getSettings,
+  DEFAULT_PLATFORM_FEE_PERCENT,
+  DEFAULT_MIN_WITHDRAWAL_AMOUNT,
+};

@@ -7,6 +7,7 @@ const Admin = require('../models/Admin');
 const Setting = require('../models/Setting');
 const Category = require('../models/Category');
 const Skill = require('../models/Skill');
+const { DEFAULT_PLATFORM_FEE_PERCENT, DEFAULT_MIN_WITHDRAWAL_AMOUNT } = require('../lib/settings');
 const User = require('../models/User');
 const Order = require('../models/Order');
 const Bid = require('../models/Bid');
@@ -137,8 +138,8 @@ router.get('/settings', requireAdmin, async (req, res, next) => {
         minWithdrawalAmount: doc.minWithdrawalAmount,
       },
       defaults: {
-        platformFeePercent: Number(process.env.PLATFORM_FEE_PERCENT) || 10,
-        minWithdrawalAmount: Number(process.env.MIN_WITHDRAWAL_AMOUNT) || 10,
+        platformFeePercent: DEFAULT_PLATFORM_FEE_PERCENT,
+        minWithdrawalAmount: DEFAULT_MIN_WITHDRAWAL_AMOUNT,
       },
     });
   } catch (err) {

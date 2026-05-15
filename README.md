@@ -50,8 +50,6 @@ Two `.env` files ship with placeholder values — edit them, don't commit them. 
 | `MONGO_URI` | Mongo connection string (local or Atlas). |
 | `JWT_SECRET` | **Change this.** Long random string used to sign JWTs. |
 | `JWT_EXPIRES_IN` | Token lifetime, e.g. `7d`, `1h`. |
-| `PLATFORM_FEE_PERCENT` | Cut HELPO takes from each completed order. |
-| `MIN_WITHDRAWAL_AMOUNT` | Minimum balance before a Helper can withdraw. |
 | `SMTP_HOST` | SMTP server for outgoing email (verification + password reset). Leave blank in dev to log links to the console. |
 | `SMTP_PORT` | SMTP port. `587` for STARTTLS, `465` for implicit TLS. |
 | `SMTP_USER` / `SMTP_PASS` | SMTP credentials. |
@@ -60,6 +58,8 @@ Two `.env` files ship with placeholder values — edit them, don't commit them. 
 | `GOOGLE_CLIENT_ID` | Google OAuth Client ID (Web application). Leave blank to disable the "Continue with Google" button. |
 
 A reference copy lives at `server/.env.example`.
+
+> Platform fee % and minimum withdrawal amount are **not** in `.env` — they're admin-managed at `/admin/settings`. Built-in defaults (used until an admin saves a value) live in `server/src/lib/settings.js`.
 
 ### `client/.env`
 

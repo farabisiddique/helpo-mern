@@ -67,7 +67,7 @@ export default function AdminSettings() {
               <span className="input-group-text">%</span>
             </div>
             <div className="tiny text-muted mt-1">
-              The cut HELPO takes from every verified order's commission. Env default: {data.defaults.platformFeePercent}%.
+              The cut HELPO takes from every verified order's commission. Built-in default: {data.defaults.platformFeePercent}%.
             </div>
           </div>
 
@@ -86,7 +86,7 @@ export default function AdminSettings() {
               />
             </div>
             <div className="tiny text-muted mt-1">
-              Helpers must have at least this balance before initiating a payout. Env default: ${data.defaults.minWithdrawalAmount}.
+              Helpers must have at least this balance before initiating a payout. Built-in default: ${data.defaults.minWithdrawalAmount}.
             </div>
           </div>
 
