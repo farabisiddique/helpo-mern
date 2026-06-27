@@ -5,6 +5,8 @@ const NOTIFICATION_TYPES = [
   'bid_accepted',     // -> helper, when their bid is accepted
   'bid_rejected',     // -> helper, when their bid is rejected (incl. siblings on accept)
   'order_completed',  // -> seeker, when the helper marks an order completed
+  'work_submitted',   // -> seeker, when the helper submits/re-submits a delivery
+  'revision_requested', // -> helper, when the seeker requests changes
   'order_verified',   // -> helper, when the seeker verifies the work
   'order_cancelled',  // -> bidder, when an order they bid on is cancelled
   'review_received',  // -> reviewee, when someone leaves a review

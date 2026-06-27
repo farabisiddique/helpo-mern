@@ -223,16 +223,17 @@ Re-run `npm run seed` any time to reset to a clean demo state.
 | POST | `/api/admin/skills/:id/approve` | admin | Approve a user-proposed (pending) skill. |
 | GET | `/api/admin/users` | admin | List/search users. `?q=` filters by name/email. |
 | GET | `/api/admin/orders` | admin | List/search orders. `?q=`, `?status=`. |
-| POST | `/api/orders` | yes | Create an Order. Body: `{ title, description, category?, maxCommission }` |
+| POST | `/api/orders` | yes | Create an Order. Body: `{ title, description, category?, maxCommission }`. Holds `maxCommission` in escrow from your wallet — fails `402` if balance is too low. |
 | GET | `/api/orders` | optional | Browse open Orders. Filters: `?q`, `?category`, `?location`, `?minPrice`, `?maxPrice`, `?sort=newest\|priceAsc\|priceDesc`. Excludes your own when signed in. |
 | GET | `/api/orders/mine` | yes | Orders I posted, with bid counts |
 | GET | `/api/orders/:id` | optional | Order detail. Bids visible only to the seeker (all) or the authenticated bidder (their own). |
-| POST | `/api/orders/:id/complete` | yes | Assigned Helper marks `in_progress` → `completed` |
-| POST | `/api/orders/:id/verify` | yes | Seeker marks `completed` → `verified` (escrow release will hook in here) |
-| POST | `/api/orders/:id/cancel` | yes | Seeker cancels an `open` order; pending bids auto-rejected |
+| POST | `/api/orders/:id/submit` | yes | Assigned Helper submits work (`in_progress` → `completed`). Body: `{ text?, attachments? }`. (`/complete` is a no-body alias.) |
+| POST | `/api/orders/:id/revision` | yes | Seeker requests changes (`completed` → `in_progress`). Body: `{ text?, attachments? }`. |
+| POST | `/api/orders/:id/verify` | yes | Seeker marks work done (`completed` → `verified`); releases escrow to the Helper minus the platform fee |
+| POST | `/api/orders/:id/cancel` | yes | Seeker cancels an `open` order; refunds the held budget; pending bids auto-rejected |
 | POST | `/api/orders/:orderId/bids` | yes | Place a bid. Body: `{ amount, message? }` |
 | GET | `/api/bids/mine` | yes | Bids I've placed |
-| POST | `/api/bids/:id/accept` | yes | Seeker accepts a bid (atomic — see CLAUDE.md) |
+| POST | `/api/bids/:id/accept` | yes | Seeker accepts a bid (atomic — see CLAUDE.md). Refunds the held budget − bid difference to the Seeker. |
 | POST | `/api/bids/:id/reject` | yes | Seeker rejects one specific bid |
 | POST | `/api/bids/:id/withdraw` | yes | Helper withdraws their own pending bid |
 | GET | `/api/users/search` | no | Search users. Filters: `?q`, `?location`, `?skill`, `?category`, `?minRating`, `?role=helper\|seeker`, `?minHelpedDone`, `?minSoughtDone`, `?sort=topRated\|newest\|mostHelped\|mostPosted`. Response includes `helpedDone` and `soughtDone` counts per user. |
@@ -247,6 +248,15 @@ Re-run `npm run seed` any time to reset to a clean demo state.
 | POST | `/api/notifications/:id/read` | yes | Mark one notification as read |
 | POST | `/api/notifications/read-all` | yes | Mark all my notifications as read |
 | POST | `/api/uploads` | yes | Upload an image (multipart, field name `file`). Returns `{ url }` like `/uploads/1715...png`. JPEG/PNG/WebP/GIF, max 5 MB. |
+| POST | `/api/uploads/file` | yes | Upload a work-deliverable attachment (multipart, field `file`). Returns `{ url, name, size, mime }`. Images/PDF/Office/zip/text, max 25 MB. |
+| GET | `/api/wallet` | yes | My wallet balance (cents) + the minimum-withdrawal amount. |
+| GET | `/api/wallet/transactions` | yes | My ledger, paginated. `?page=1`. |
+| POST | `/api/wallet/deposit` | yes | Add funds. Body: `{ amount, card:{ number, exp, cvc } }`. Simulated gateway. |
+| POST | `/api/wallet/withdraw` | yes | Withdraw. Body: `{ amount, destination }`. Enforces the minimum. |
+| GET | `/api/settings/public` | no | Public settings the money UI needs: `{ platformFeePercent, minWithdrawalAmount }`. |
+| GET | `/api/fx/rates` | no | Live USD-base FX rates: `{ base:'USD', rates:{ USD, EUR, BDT } }`. |
+
+Money is stored in a single base currency (**USD**, integer cents); EUR/BDT are display-only conversions. The payment gateway (`server/src/lib/gateway.js`) is a **simulation** — it validates cards (test card `4242 4242 4242 4242` succeeds, `4000 0000 0000 0002` declines) and moves no real money.
 
 Authenticated requests must send `Authorization: Bearer <token>`. The React client stores the token in `localStorage` and attaches it automatically.
 
@@ -254,11 +264,12 @@ Authenticated requests must send `Authorization: Bearer <token>`. The React clie
 
 ## What's not built yet
 
-Marketplace core + profiles + reviews + image uploads + email verification & password reset + Google sign-in + realtime chat + admin dashboard are in. Next features, roughly in order:
+Marketplace core + profiles + reviews + image uploads + email verification & password reset + Google sign-in + realtime chat + admin dashboard + **wallet/escrow + multi-currency** are in. Next features, roughly in order:
 
-1. **Wallet & escrow** — hold on bid acceptance, release on Seeker verification, platform cut driven by the admin Settings (defaults from `PLATFORM_FEE_PERCENT` env), withdrawal flow with a payment gateway (Stripe Connect is a strong fit).
-2. **Apple Sign In** — needs an Apple Developer account ($99/yr). Button is in the UI but disabled until configured.
-3. **Cloud object storage** — uploads currently go to the API server's local disk (`server/uploads/`). Fine on a VPS with persistent storage; switch to S3 / R2 / Cloudinary before deploying to ephemeral hosts (Render free tier, Railway, Fly).
+1. **Real payment provider** — the gateway is currently simulated (`server/src/lib/gateway.js`). Implement `charge`/`payout` against a real provider (and add webhook/async settlement if it isn't synchronous); the wallet/escrow core stays the same.
+2. **Disputes & refunds** — no way to reverse a held/released escrow yet (orders can't be cancelled after acceptance).
+3. **Apple Sign In** — needs an Apple Developer account ($99/yr). Button is in the UI but disabled until configured.
+4. **Cloud object storage** — uploads currently go to the API server's local disk (`server/uploads/`). Fine on a VPS with persistent storage; switch to S3 / R2 / Cloudinary before deploying to ephemeral hosts (Render free tier, Railway, Fly).
 
 > HELPO uses **one account, both roles**: a single user can post Orders as a Seeker and place Bids as a Helper. The User model has no `role` field by design.
 

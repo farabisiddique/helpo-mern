@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { api } from '../api/client';
 import { Stars } from '../components/Stars';
+import { Money } from '../context/CurrencyContext';
 
 const KINDS = [
   { key: 'orders',  label: 'Orders',  icon: 'receipt'      },
@@ -253,7 +254,7 @@ function OrderRow({ order }) {
       <div className="d-flex justify-content-between align-items-start gap-3 flex-wrap">
         <h5 className="fw-bold m-0">{order.title}</h5>
         <div className="d-flex gap-2 align-items-center">
-          <strong>${Number(order.maxCommission).toLocaleString()}</strong>
+          <strong><Money usd={order.maxCommission} /></strong>
           <span className={`status-pill ${order.status}`}>{order.status.replace('_', ' ')}</span>
         </div>
       </div>

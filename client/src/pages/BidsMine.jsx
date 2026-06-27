@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../api/client';
+import { Money } from '../context/CurrencyContext';
 
 export default function BidsMine() {
   const [bids, setBids] = useState(null);
@@ -34,7 +35,7 @@ export default function BidsMine() {
                 <span className={`status-pill ${b.status}`}>{b.status}</span>
               </div>
               <div className="d-flex flex-wrap gap-3 small text-muted mt-2 align-items-center">
-                <span>Your bid: <strong>${Number(b.amount).toLocaleString()}</strong></span>
+                <span>Your bid: <strong><Money usd={b.amount} /></strong></span>
                 <span>·</span>
                 <span>Order: <span className={`status-pill ${b.orderId.status}`}>{b.orderId.status.replace('_', ' ')}</span></span>
               </div>

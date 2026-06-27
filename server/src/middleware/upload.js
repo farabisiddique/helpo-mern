@@ -39,4 +39,38 @@ const upload = multer({
   limits: { fileSize: 5 * 1024 * 1024 }, // 5 MB
 });
 
-module.exports = { upload, UPLOAD_DIR };
+// Broader allowlist for work-deliverable attachments (images + common docs,
+// archives, and text). Still an allowlist — executables/scripts are rejected.
+const ALLOWED_ATTACHMENT_MIME = new Set([
+  ...ALLOWED_MIME,
+  'application/pdf',
+  'application/zip',
+  'application/x-zip-compressed',
+  'application/x-7z-compressed',
+  'application/x-rar-compressed',
+  'application/gzip',
+  'text/plain',
+  'text/csv',
+  'application/json',
+  'application/msword',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  'application/vnd.ms-excel',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  'application/vnd.ms-powerpoint',
+  'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+]);
+
+function attachmentFilter(req, file, cb) {
+  if (!ALLOWED_ATTACHMENT_MIME.has(file.mimetype)) {
+    return cb(new Error('Unsupported file type'));
+  }
+  cb(null, true);
+}
+
+const uploadAttachment = multer({
+  storage,
+  fileFilter: attachmentFilter,
+  limits: { fileSize: 25 * 1024 * 1024 }, // 25 MB
+});
+
+module.exports = { upload, uploadAttachment, UPLOAD_DIR };

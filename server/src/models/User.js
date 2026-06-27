@@ -49,6 +49,17 @@ const userSchema = new mongoose.Schema(
     portfolio: { type: [String], default: [] },
     socials: { type: socialsSchema, default: () => ({}) },
 
+    // Preferred DISPLAY currency. The platform's base/ledger currency is always
+    // USD; this only changes how amounts are shown to this user. Defaulted from
+    // the user's location on the client, overridable in profile settings.
+    currency: { type: String, enum: ['USD', 'EUR', 'BDT'], default: 'USD' },
+
+    // Stripe Connect (for helper payouts). stripeAccountId is the Express
+    // account ID (acct_…); stripeOnboarded flips to true once the helper
+    // completes Stripe's onboarding flow and the account is transfer-capable.
+    stripeAccountId: { type: String, default: null },
+    stripeOnboarded: { type: Boolean, default: false },
+
     // Email verification + password reset.
     // Tokens are stored hashed (SHA-256 hex). The raw token is what we put in
     // the email link; on incoming requests we hash it and compare. This way a
@@ -81,6 +92,7 @@ userSchema.methods.toPublicJSON = function () {
     categories: this.categories,
     portfolio: this.portfolio,
     socials: this.socials,
+    currency: this.currency || 'USD',
     emailVerified: this.emailVerified,
     createdAt: this.createdAt,
   };

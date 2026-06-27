@@ -5,6 +5,8 @@ const Bid = require('../models/Bid');
 const User = require('../models/User');
 const requireAuth = require('../middleware/requireAuth');
 const { notify } = require('../lib/notifications');
+const { credit } = require('../lib/wallet');
+const { toCents } = require('../lib/money');
 
 const router = express.Router();
 // IMPORTANT: do NOT use `router.use(requireAuth)` here. This router is mounted
@@ -106,6 +108,17 @@ router.post('/bids/:id/accept', requireAuth, async (req, res, next) => {
         throw Object.assign(new Error(`Order is ${order.status}; bids can only be accepted while open`), { status: 409 });
       }
 
+      // 0. Escrow adjustment — the full budget (maxCommission) was already held
+      //    in escrow when the order was created. Now that a bid is accepted, the
+      //    held amount drops to the agreed bid and the difference is refunded to
+      //    the Seeker. This MUST stay in the same session as the bid/order writes
+      //    (CLAUDE.md invariant): the money move and the state transition commit
+      //    together or not at all.
+      const bidCents = toCents(bid.amount);
+      if (order.escrowStatus === 'held' && order.escrowCents > bidCents) {
+        await credit(order.seekerId, order.escrowCents - bidCents, { type: 'refund', orderId: order._id }, session);
+      }
+
       // 1. Reject all sibling pending bids
       await Bid.updateMany(
         { orderId: order._id, _id: { $ne: bid._id }, status: 'pending' },
@@ -117,11 +130,14 @@ router.post('/bids/:id/accept', requireAuth, async (req, res, next) => {
       bid.status = 'accepted';
       await bid.save({ session });
 
-      // 3. Move order to in_progress and bind the agreed commission + helper
+      // 3. Move order to in_progress, bind the agreed commission + helper, and
+      //    leave the now-reduced escrow held until verification.
       order.status = 'in_progress';
       order.helperId = bid.helperId;
       order.acceptedBidId = bid._id;
       order.agreedCommission = bid.amount;
+      order.escrowCents = bidCents;
+      order.escrowStatus = 'held';
       await order.save({ session });
 
       result = { bid, order };
@@ -159,7 +175,7 @@ router.post('/bids/:id/accept', requireAuth, async (req, res, next) => {
 
     return res.json(result);
   } catch (err) {
-    if (err && err.status) return res.status(err.status).json({ error: err.message });
+    if (err && err.status) return res.status(err.status).json({ error: err.message, code: err.code });
     next(err);
   } finally {
     session.endSession();

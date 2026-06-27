@@ -199,9 +199,9 @@ export default function Home() {
         <div className="socialPartFooter">
           <div className="socialBoxCont">
             <h3 className="m-0">Follow Us</h3>
-            <a href="#" className="socialBox"><i className="bi bi-facebook"></i></a>
-            <a href="#" className="socialBox"><i className="bi bi-instagram"></i></a>
-            <a href="#" className="socialBox"><i className="bi bi-twitter"></i></a>
+            <a href="https://www.facebook.com/profile.php?id=61566815727675" target="_blank" rel="noreferrer" className="socialBox"><i className="bi bi-facebook"></i></a>
+            <a href="https://www.instagram.com/helpothergrowtogether" target="_blank" rel="noreferrer" className="socialBox"><i className="bi bi-instagram"></i></a>
+            <a href="https://x.com/helpothergrow" target="_blank" rel="noreferrer" className="socialBox"><i className="bi bi-twitter-x"></i></a>
           </div>
         </div>
       </footer>

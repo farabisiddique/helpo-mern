@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../api/client';
+import { Money } from '../context/CurrencyContext';
 
 export default function OrdersMine() {
   const [orders, setOrders] = useState(null);
@@ -43,11 +44,11 @@ export default function OrdersMine() {
               <div className="d-flex flex-wrap gap-3 small text-muted mt-2">
                 <span>{o.bidCount} bid{o.bidCount === 1 ? '' : 's'}</span>
                 <span>·</span>
-                <span>Max ${Number(o.maxCommission).toLocaleString()}</span>
+                <span>Max <Money usd={o.maxCommission} /></span>
                 {o.agreedCommission != null && (
                   <>
                     <span>·</span>
-                    <span>Agreed ${Number(o.agreedCommission).toLocaleString()}</span>
+                    <span>Agreed <Money usd={o.agreedCommission} /></span>
                   </>
                 )}
               </div>

@@ -1,6 +1,6 @@
 const express = require('express');
 const requireAuth = require('../middleware/requireAuth');
-const { upload } = require('../middleware/upload');
+const { upload, uploadAttachment } = require('../middleware/upload');
 
 const router = express.Router();
 
@@ -15,6 +15,24 @@ router.post('/', requireAuth, (req, res, next) => {
     }
     if (!req.file) return res.status(400).json({ error: 'No file uploaded (expected field "file")' });
     return res.status(201).json({ url: `/uploads/${req.file.filename}` });
+  });
+});
+
+// POST /api/uploads/file — a single work-deliverable attachment (broader file
+// types, larger limit). Returns the metadata the timeline needs to render it.
+router.post('/file', requireAuth, (req, res, next) => {
+  uploadAttachment.single('file')(req, res, (err) => {
+    if (err) {
+      const status = err.code === 'LIMIT_FILE_SIZE' ? 413 : 400;
+      return res.status(status).json({ error: err.message });
+    }
+    if (!req.file) return res.status(400).json({ error: 'No file uploaded (expected field "file")' });
+    return res.status(201).json({
+      url: `/uploads/${req.file.filename}`,
+      name: req.file.originalname,
+      size: req.file.size,
+      mime: req.file.mimetype,
+    });
   });
 });
 

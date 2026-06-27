@@ -4,11 +4,13 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project status
 
-MERN scaffold + auth + **Orders + Bids** marketplace core + **profiles** + **reviews & ratings** + **public search with filters** + **notifications** are all in place. Logged-out visitors can browse and search orders/helpers. Logged-in users get the full lifecycle: post Order → Helpers bid → Seeker accepts (atomic transition) → Helper marks `completed` → Seeker `verifies` → both parties leave reviews → in-app bell + `/notifications` page show every state change. Avatar/portfolio uploads, chat, and wallet/escrow are still TBD — see "What's not built yet" in `README.md`.
+MERN scaffold + auth + **Orders + Bids** marketplace core + **profiles** + **reviews & ratings** + **public search with filters** + **notifications** + **realtime chat** + **admin dashboard** + **wallet/escrow + multi-currency** are all in place. Logged-out visitors can browse and search orders/helpers. Logged-in users get the full lifecycle: deposit funds → post Order (**budget held in escrow at this point**, capped at wallet balance) → Helpers bid (with a platform-fee breakdown) → Seeker accepts (atomic transition that **refunds the unused budget − bid difference** to the Seeker) → Helper **submits the work** (finishing notes + file attachments) → Seeker reviews and either **requests a revision** (notes + files, bounces it back to the Helper to resubmit) or **marks it done & releases payment** (which **releases escrow minus the platform fee** to the Helper) → both parties leave reviews → in-app bell + `/notifications` page show every state change. Cancelling an open order refunds the held budget. Helpers withdraw their balance. Amounts display in each user's currency (USD/EUR/BDT) over a USD base.
+
+The **payment gateway is a simulation** (`server/src/lib/gateway.js`) — it validates cards (Luhn + test numbers) and moves no real money, so deposit/withdrawal work free and keyless from any country. A real provider implements the same `charge`/`payout` interface; nothing in the wallet/escrow core changes. See the Wallet section below.
 
 **One-account-both-roles**: the User model has no `role` field by design — any authenticated user can post Orders and place Bids. Don't add role gates.
 
-**The bid-acceptance transaction is the most important piece of code in the app.** It lives in `server/src/routes/bids.js` (`POST /api/bids/:id/accept`) inside a `mongoose.startSession() + session.withTransaction()` block. It atomically: (1) rejects all sibling pending bids on the order, (2) flips this bid to `accepted`, (3) sets `order.status = 'in_progress'`, `order.helperId`, `order.acceptedBidId`, `order.agreedCommission`. If you ever change this code, keep all four operations inside the same transaction. The escrow-hold call belongs in the same transaction when wallet lands.
+**The bid-acceptance transaction is the most important piece of code in the app.** It lives in `server/src/routes/bids.js` (`POST /api/bids/:id/accept`) inside a `mongoose.startSession() + session.withTransaction()` block. It atomically: (1) rejects all sibling pending bids on the order, (2) flips this bid to `accepted`, (3) sets `order.status = 'in_progress'`, `order.helperId`, `order.acceptedBidId`, `order.agreedCommission`. If you ever change this code, keep all four operations inside the same transaction. **The escrow adjustment now lives in this same transaction.** Note the escrow timing: the full budget (`maxCommission`) is held when the order is *created* (see `POST /api/orders`), not when a bid is accepted. So acceptance does NOT debit again — it *refunds* the difference: `credit(seeker, order.escrowCents − toCents(bid.amount), {type:'refund'}, session)` and sets `order.escrowCents` down to the agreed bid. The release counterpart is in `routes/orders.js` `POST /:id/verify` (releases to helper minus fee) and the refund-on-cancel is in `POST /:id/cancel` — all wrapped in transactions.
 
 ## Product: HELPO
 
@@ -22,8 +24,8 @@ Core lifecycle of an Order:
 1. Seeker posts an Order with a max commission.
 2. Any Helper may bid on it. The Seeker sees all bids and can chat with bidders, view their profile (reviews, ratings, expertise, completed-orders count, location, basic info), and reject individual bids.
 3. When the Seeker **accepts** a bid, all other bids on that Order are automatically rejected and the accepted bid is persisted as the binding agreement.
-4. Helper performs the work and marks the Order **completed**.
-5. Seeker **verifies** completion. Only then is the agreed commission released to the Helper's platform account.
+4. Helper performs the work and **submits a delivery** (finishing notes + attached files). The Order moves to **completed** (awaiting review). The Seeker can **request a revision** (notes + files) any number of times, which bounces the Order back to `in_progress` for the Helper to resubmit. (`Submission` model + `POST /:id/submit` and `POST /:id/revision` in `orders.js`.)
+5. Seeker **verifies** ("mark work done & release payment"). Only then is the agreed commission released to the Helper's wallet.
 6. The platform takes a **10% fee** of the commission paid to the Helper.
 7. Helpers withdraw their balance via payment gateways, subject to a configurable minimum-withdrawal threshold.
 
@@ -31,7 +33,7 @@ Both roles can edit their profile (avatar, portfolio uploads, basic info).
 
 ### Domain entities
 
-Built: `User` (no `role` field — same account can seek and help), `Order`, `Bid`, `Review` (rating + text on a verified Order), `Notification`.
+Built: `User` (no `role` field — same account can seek and help), `Order`, `Bid`, `Review` (rating + text on a verified Order), `Notification`, `Wallet` + `WalletTransaction`, `Submission` (delivery / revision-request timeline on an Order).
 
 Planned: `Message` / `ChatThread`, `WalletTransaction` (escrow hold, release, platform fee, withdrawal), `Withdrawal`.
 
@@ -79,7 +81,6 @@ No lint, typecheck, or test commands yet — add them as those tools land and up
 
 Notes for features still on the roadmap — capture details here when they land, not in README:
 
-- **Wallet/escrow ledger** — escrow hold on accept (must go *inside* the bid-acceptance transaction in `bids.js`), release on Seeker verification (inside the verify endpoint in `orders.js`), 10% platform cut from `PLATFORM_FEE_PERCENT` env, withdrawal flow via Stripe Connect.
 - **Chat sockets** — Socket.IO server adapter, room naming convention (one room per Seeker↔Helper bid pair?), auth on `connection`.
 - **File uploads** are local-disk for now (`server/uploads/` served at `/uploads/<filename>`, 5 MB limit, JPEG/PNG/WebP/GIF). `multer` config in `server/src/middleware/upload.js`, route in `server/src/routes/uploads.js` (`POST /api/uploads`, returns `{ url }`). Vite dev proxy forwards `/uploads/*` to the API server. Acceptable on a VPS with persistent disk; **breaks on ephemeral hosts** (Render free, Railway, Fly, Heroku) — switch to S3/R2/Cloudinary before deploying there.
 
@@ -131,7 +132,7 @@ This section is the contributor's quick map of what already works. Pair it with 
 - **What's NOT here** (deliberately, v1): typing indicators, attachments/images, read-receipt ticks on each message, free-form DMs unanchored from an order, push notifications.
 
 ### 6b. Notifications (in-app, polled)
-- **Model**: `Notification` (`userId`, `actorId`, `type`, pre-rendered `title`, `link`, `read`). Seven types: `bid_placed`, `bid_accepted`, `bid_rejected`, `order_completed`, `order_verified`, `order_cancelled`, `review_received`.
+- **Model**: `Notification` (`userId`, `actorId`, `type`, pre-rendered `title`, `link`, `read`). Types: `bid_placed`, `bid_accepted`, `bid_rejected`, `order_completed`, `work_submitted`, `revision_requested`, `order_verified`, `order_cancelled`, `review_received`.
 - **Helper**: `server/src/lib/notifications.js` exports `notify({...})`. Skips self-notifications, swallows its own errors so a notification failure never breaks the parent route. Called *after* the main mutation succeeds in `bids.js`, `orders.js`, and `reviews.js`.
 - **Routes**: `GET /api/notifications` (list + `unreadCount`), `POST /:id/read`, `POST /read-all`.
 - **Client**: `NotificationsBell` in the navbar (red unread badge, dropdown with last 15, polls every 30 s + on window focus, sticky "View all" link) and a full `/notifications` page with **All / Unread** tabs and time-grouped sections (Today / Yesterday / This week / Earlier).
@@ -151,8 +152,26 @@ This section is the contributor's quick map of what already works. Pair it with 
 - **Client**: `client/src/admin/` holds the admin-specific shell — `AdminAuthContext`, `adminApi.js`, `AdminLayout` (dark sidebar), `AdminRequireAuth`. Pages live under `client/src/pages/admin/` — Login / Dashboard (stat cards + bars) / Categories (CRUD with inline form) / Settings / Users / Orders. The consumer `<NavBar>` returns `null` on `/admin/*` paths so admin pages get a clean shell.
 - **Demo login**: `admin@helpo.test` / `helpo1234`, seeded automatically. Default categories + Settings doc are also seeded.
 
+### 7b. Wallet, escrow & multi-currency
+- **Base currency is USD.** All money is stored as **integer USD cents** in the wallet/ledger code (`server/src/lib/money.js` — `toCents`/`fromCents`). `Order.maxCommission` / `Bid.amount` stay as USD numbers; convert at the boundary. EUR/BDT are **display-only** conversions, never stored. Order/bid amounts are entered and stored in USD so the escrow value is locked at accept-time and FX drift can't corrupt the ledger.
+- **Models**: `Wallet` (`{ userId (unique), availableCents }`), `WalletTransaction` (immutable ledger — signed `amountCents`, `balanceAfterCents`, `type ∈ {deposit, withdrawal, escrow_hold, escrow_release, platform_fee, refund}`, `providerRef`, `meta`; `platform_fee` rows have `userId: null` — accounting-only). `Order` gained `escrowCents` + `escrowStatus ∈ {none, held, released, refunded}`. `User` gained `currency ∈ {USD, EUR, BDT}`.
+- **`server/src/lib/wallet.js` is the ONLY place that mutates balances.** `credit`/`debit`/`holdEscrow`/`releaseEscrow` each write a ledger row + update the wallet in the **same Mongo session** the caller passes. Negative balances throw `402 insufficient_funds`. `releaseEscrow(helper, gross, feePercent, …)` credits the helper `gross − fee` and books a `platform_fee` row.
+- **Escrow lifecycle** (all inside Mongo transactions): **hold** at order creation in `orders.js` `POST /` — debits the Seeker the full `maxCommission` (so posting requires balance ≥ budget; throws `402 insufficient_funds` otherwise) and sets `order.escrowStatus='held'`. **Accept** in `bids.js` *refunds* `escrow − bid` to the Seeker and reduces `order.escrowCents` to the agreed bid. **Verify** in `orders.js` `POST /:id/verify` releases the held amount to the helper minus the platform fee. **Cancel** in `orders.js` `POST /:id/cancel` refunds the held budget. The fee % comes from admin Settings via `getSettings()` (not env).
+- **Gateway** (`server/src/lib/gateway.js`): **simulated** `charge`/`payout`. Validates card with Luhn + a decline test number (`4000000000000002`); `4242424242424242` succeeds. No keys, no real money, works anywhere. Swap in a real provider by implementing the same two functions — the wallet/escrow core is untouched.
+- **FX** (`server/src/lib/fx.js`): live keyless rates from `open.er-api.com` (override `FX_API_URL`), cached 1h in memory + last-good persisted on the `Setting` doc, with a hard-coded fallback. `getRates()` returns `{ USD:1, EUR, BDT }`.
+- **Routes**: `server/src/routes/wallet.js` at `/api/wallet` (all auth) — `GET /` (balance + min withdrawal), `GET /transactions` (paginated), `POST /deposit` (`{amount, card}`), `POST /withdraw` (`{amount, destination}`). `server/src/routes/public.js` at `/api` — public `GET /settings/public` (fee % + min withdrawal, for the bid breakdown) and `GET /fx/rates`.
+- **Client**: `client/src/lib/money.js` (`formatMoney`, `currencyForLocation`), `client/src/context/CurrencyContext.jsx` (fetches `/fx/rates` once; exports `useCurrency()` + the `<Money usd={…} />` component, which shows the viewer's currency with "≈ $X" base for non-USD). `pages/Wallet.jsx` (`/wallet`) has deposit (card form), withdraw, and transaction history. `components/BidBreakdown.jsx` shows You bid / Platform fee / You receive on the bid form. `ProfileEdit` has a currency selector with a "From location" suggestion. Money displays across OrderDetail/OrdersBrowse/OrdersMine/Search/Profile/BidsMine use `<Money>`. Admin pages stay in USD.
+- **NOT here (v1)**: real money, disputes/refunds, partial releases, true multi-currency balances, push-to-card payouts. The gateway is a stub.
+
+### 7c. Work submission, revision & release
+- **Model**: `Submission` (`orderId`, `type ∈ {delivery, revision_request}`, `authorId`, `text`, `attachments:[{url,name,size,mime}]`). Forms the delivery timeline between the two parties.
+- **Status mapping** (no new Order statuses): `in_progress` = Helper working/revising; `completed` = work delivered, awaiting the Seeker's review. The loop can repeat: submit → revision → resubmit → … → release.
+- **Routes** (`orders.js`): `POST /:id/submit` (Helper, `in_progress → completed`, creates a `delivery`; `/complete` kept as an alias), `POST /:id/revision` (Seeker, `completed → in_progress`, creates a `revision_request`), and the timeline is returned on `GET /:id` only to the Seeker or assigned Helper. Releasing payment is still `POST /:id/verify`.
+- **Attachments**: `POST /api/uploads/file` (`uploadAttachment` multer in `middleware/upload.js`) — broader allowlist than the image-only `POST /api/uploads` (PDF/Office/zip/text), 25 MB. Returns `{ url, name, size, mime }`. Server re-validates attachments (`cleanAttachments` in `orders.js`: must point at `/uploads/`, capped at 12).
+- **Client**: `components/AttachmentUploader.jsx` (multi-file), `components/SubmissionTimeline.jsx` (+ `AttachmentList`), and a shared `SubmissionForm` inside `OrderDetail.jsx`. Helper sees **Submit/Resubmit work**; Seeker sees **Mark work done & release payment** + **Request a revision**; both see the timeline. Notifications: `work_submitted` → seeker, `revision_requested` → helper.
+
 ### 8. Demo data (seeder)
-- `npm run seed` (or `npm run seed --prefix server`) wipes all five collections and creates: 8 users (with designations, skills, socials), 14 orders covering every status, 22+ bids covering every status, 12+ reviews with mutual ratings, 8 notifications populating the demo user's bell. Recommended login: `demo@helpo.test` / `helpo1234`.
+- `npm run seed` (or `npm run seed --prefix server`) wipes all collections and creates: 8 users (with designations, skills, socials, two with EUR/BDT display currency), 14 orders covering every status, 22+ bids covering every status, 12+ reviews with mutual ratings, 8 notifications, plus a **wallet per user** with a starting deposit (demo: $1000) and escrow flags set on active/verified orders. Recommended login: `demo@helpo.test` / `helpo1234`.
 
 ### 9. Operational notes
 - **DNS workaround** in `server/src/index.js` (`dns.setServers(['8.8.8.8','1.1.1.1'])`) is **load-bearing** on the user's network — local resolver refuses SRV lookups for `mongodb+srv://`. Don't remove.
@@ -168,8 +187,11 @@ This section is the contributor's quick map of what already works. Pair it with 
 - **Search is public** — anyone can browse orders and helpers. Mutations require auth.
 - **Bootstrap 5 + custom CSS in `index.css`**, not Tailwind / MUI / Chakra. Restyle by editing the `:root` tokens and the helpoTemp-derived classes.
 - **Notifications are polled, not pushed.** Real-time can come with the chat layer later.
+- **Money is single-base-USD with display conversion.** Wallet/ledger amounts are integer USD cents; EUR/BDT are display-only. Don't store non-USD amounts or add per-currency balances without revisiting this.
+- **Payment gateway is a simulation behind `lib/gateway.js`.** To integrate a real provider, implement `charge`/`payout` there — do not scatter provider calls through the wallet/escrow code.
 
 ## What's next on the roadmap
 
-- **Wallet & escrow + payouts** — biggest piece. `WalletTransaction` ledger; escrow hold inside the bid-acceptance transaction (same session); release inside the verify endpoint, applying `PLATFORM_FEE_PERCENT`; withdrawal flow via Stripe Connect (or regional gateway). Security-critical — don't rush.
-- **Lint / typecheck / tests** — none configured yet. Add ESLint + a test runner before features get more complex.
+- **Real payment provider** — implement `charge`/`payout` in `server/src/lib/gateway.js` against a real gateway (and add async settlement/webhook reconciliation if the provider isn't synchronous). The wallet/escrow core should not need changes.
+- **Disputes & refunds** — there's no path to reverse a held/released escrow yet (orders can't be cancelled after acceptance). Add a dispute flow + `refund` ledger usage.
+- **Lint / typecheck / tests** — none configured yet. Add ESLint + a test runner; the money code especially deserves unit tests.

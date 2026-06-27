@@ -7,7 +7,8 @@ const requireAuth = require('../middleware/requireAuth');
 
 const router = express.Router();
 
-const EDITABLE_FIELDS = ['name', 'designation', 'bio', 'location', 'avatarUrl', 'coverUrl', 'skills', 'categories', 'portfolio', 'socials'];
+const EDITABLE_FIELDS = ['name', 'designation', 'bio', 'location', 'avatarUrl', 'coverUrl', 'skills', 'categories', 'portfolio', 'socials', 'currency'];
+const CURRENCIES = ['USD', 'EUR', 'BDT'];
 
 function isValidObjectId(id) {
   return mongoose.Types.ObjectId.isValid(id);
@@ -46,6 +47,9 @@ router.patch('/me', requireAuth, async (req, res, next) => {
     }
     if (updates.portfolio) {
       updates.portfolio = updates.portfolio.map((s) => String(s).trim()).filter(Boolean).slice(0, 24);
+    }
+    if (updates.currency !== undefined && !CURRENCIES.includes(updates.currency)) {
+      return res.status(400).json({ error: `currency must be one of ${CURRENCIES.join(', ')}` });
     }
 
     const user = await User.findByIdAndUpdate(req.userId, updates, {

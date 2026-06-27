@@ -8,6 +8,8 @@ const ICON = {
   bid_accepted:    'bi-check-circle-fill',
   bid_rejected:    'bi-x-circle',
   order_completed: 'bi-flag-fill',
+  work_submitted:  'bi-box-arrow-up',
+  revision_requested: 'bi-arrow-counterclockwise',
   order_verified:  'bi-patch-check-fill',
   order_cancelled: 'bi-slash-circle',
   review_received: 'bi-star-fill',

@@ -31,7 +31,11 @@ const Admin = require('../src/models/Admin');
 const Setting = require('../src/models/Setting');
 const Category = require('../src/models/Category');
 const Skill = require('../src/models/Skill');
+const Wallet = require('../src/models/Wallet');
+const WalletTransaction = require('../src/models/WalletTransaction');
 const { DEFAULT_PLATFORM_FEE_PERCENT, DEFAULT_MIN_WITHDRAWAL_AMOUNT } = require('../src/lib/settings');
+const { credit } = require('../src/lib/wallet');
+const { toCents } = require('../src/lib/money');
 
 const PASSWORD = 'helpo1234';
 
@@ -101,6 +105,7 @@ const SAMPLE_USERS = [
     bio: 'IT consultant. I make wifi work, smart-home gear behave, and computers stop crashing. Comfortable with networking, devices, and the inside of a router.',
     skills: ['Networking', 'Smart home', 'Eero', 'Home Assistant'],
     categories: ['it'],
+    currency: 'EUR',
     socials: {},
   },
   {
@@ -110,6 +115,7 @@ const SAMPLE_USERS = [
     bio: 'Event and portrait photographer. Weddings, headshots, real estate, brand shoots. Sony shooter, work fast, deliver fast.',
     skills: ['Event photography', 'Headshots', 'Real estate', 'Lightroom'],
     categories: ['photography'],
+    currency: 'BDT',
     portfolio: ['/img/sliderimg1.jpg', '/img/sliderimg3.jpg', '/img/heroImage.jpg'],
     socials: { instagram: 'https://instagram.com/grace', facebook: 'https://facebook.com/grace' },
   },
@@ -136,6 +142,8 @@ async function main() {
     Setting.deleteMany({}),
     Category.deleteMany({}),
     Skill.deleteMany({}),
+    Wallet.deleteMany({}),
+    WalletTransaction.deleteMany({}),
   ]);
 
   console.log('[seed] creating admin, settings, categories…');
@@ -621,11 +629,46 @@ async function main() {
     ],
   });
 
+  // -----------------------------------------------------------
+  // Wallets + escrow. Give every user a starting deposit so the demo can run
+  // the full hire flow immediately, and reflect escrow state on non-open orders
+  // so the model data is coherent (and verifying the "verify-ready" order pays).
+  // -----------------------------------------------------------
+  console.log('[seed] creating wallets + escrow ledger…');
+  const STARTING_BALANCE = {
+    demo: 1000, // plenty to accept bids and exercise withdrawal
+    alice: 120, bob: 240, carol: 90, david: 60, eve: 310, frank: 75, grace: 180,
+  };
+  let walletCount = 0;
+  for (const doc of userDocs) {
+    const alias = doc.email.split('@')[0];
+    const usd = STARTING_BALANCE[alias] ?? 100;
+    await credit(doc._id, toCents(usd), { type: 'deposit', meta: { brand: 'Visa', last4: '4242' } });
+    walletCount += 1;
+  }
+
+  // Reflect the escrow model on seeded orders so the documents are coherent:
+  //  · open        → full budget (maxCommission) held
+  //  · in_progress/completed → reduced to the agreed bid, still held
+  //  · verified    → released
+  await Order.updateMany(
+    { status: 'open' },
+    [{ $set: { escrowCents: { $round: [{ $multiply: ['$maxCommission', 100] }, 0] }, escrowStatus: 'held' } }]
+  );
+  await Order.updateMany(
+    { status: { $in: ['in_progress', 'completed'] }, agreedCommission: { $ne: null } },
+    [{ $set: { escrowCents: { $round: [{ $multiply: ['$agreedCommission', 100] }, 0] }, escrowStatus: 'held' } }]
+  );
+  await Order.updateMany(
+    { status: 'verified', agreedCommission: { $ne: null } },
+    [{ $set: { escrowCents: { $round: [{ $multiply: ['$agreedCommission', 100] }, 0] }, escrowStatus: 'released' } }]
+  );
+
   console.log();
   console.log('======================================');
   console.log('  HELPO seed complete');
   console.log('======================================');
-  console.log(`  ${userDocs.length} users · ${orderCount} orders · ${bidCount} bids · ${reviewCount} reviews · ${notifCount} notifications · ${chatCount} chat threads (${chatMsgCount} messages)`);
+  console.log(`  ${userDocs.length} users · ${orderCount} orders · ${bidCount} bids · ${reviewCount} reviews · ${notifCount} notifications · ${chatCount} chat threads (${chatMsgCount} messages) · ${walletCount} wallets`);
   console.log();
   console.log('  Sample logins (all use password: ' + PASSWORD + ')');
   console.log('  --------------------------------------');

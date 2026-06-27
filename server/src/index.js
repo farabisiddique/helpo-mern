@@ -22,6 +22,8 @@ const chatRouter = require('./routes/chat');
 const adminRouter = require('./routes/admin');
 const categoriesRouter = require('./routes/categories');
 const skillsRouter = require('./routes/skills');
+const walletRouter = require('./routes/wallet');
+const publicRouter = require('./routes/public');
 const mailer = require('./lib/mailer');
 const socketServer = require('./lib/socketServer');
 
@@ -45,6 +47,8 @@ app.use('/api/chat', chatRouter);
 app.use('/api/admin', adminRouter);
 app.use('/api/categories', categoriesRouter);
 app.use('/api/skills', skillsRouter);
+app.use('/api/wallet', walletRouter);
+app.use('/api', publicRouter);
 
 // Serve uploaded files at /uploads/<filename>. Path is intentionally OUTSIDE
 // the /api prefix so it's a plain static URL the browser can use in <img src>.

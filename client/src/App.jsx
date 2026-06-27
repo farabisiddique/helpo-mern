@@ -10,6 +10,7 @@ import OrdersBrowse from './pages/OrdersBrowse';
 import OrdersMine from './pages/OrdersMine';
 import OrderDetail from './pages/OrderDetail';
 import BidsMine from './pages/BidsMine';
+import Wallet from './pages/Wallet';
 import Profile from './pages/Profile';
 import ProfileEdit from './pages/ProfileEdit';
 import HelpersBrowse from './pages/HelpersBrowse';
@@ -89,9 +90,9 @@ function NavBar() {
               <li className="nav-item">
                 <ul className="afterLoginItemCont">
                   <li className="nav-item">
-                    <a href="#wallet" className="nav-link fontInter" title="Wallet (coming soon)">
+                    <Link to="/wallet" className="nav-link fontInter" title="Wallet">
                       <i className="bi bi-wallet2"></i>
-                    </a>
+                    </Link>
                   </li>
                   <li className="nav-item">
                     <ChatBell />
@@ -121,6 +122,9 @@ function NavBar() {
                         </Dropdown.Item>
                         <Dropdown.Item as={Link} to="/bids/mine" className="userProfileDropdownItem">
                           <i className="bi bi-list-check"></i> My bids
+                        </Dropdown.Item>
+                        <Dropdown.Item as={Link} to="/wallet" className="userProfileDropdownItem">
+                          <i className="bi bi-wallet2"></i> Wallet
                         </Dropdown.Item>
                         <Dropdown.Divider />
                         <Dropdown.Item as={Link} to={`/users/${user.id}`} className="userProfileDropdownItem">
@@ -195,6 +199,7 @@ export default function App() {
           <Route path="/orders/new" element={<RequireAuth><OrderNew /></RequireAuth>} />
           <Route path="/orders/mine" element={<RequireAuth><OrdersMine /></RequireAuth>} />
           <Route path="/bids/mine" element={<RequireAuth><BidsMine /></RequireAuth>} />
+          <Route path="/wallet" element={<RequireAuth><Wallet /></RequireAuth>} />
           <Route path="/profile/edit" element={<RequireAuth><ProfileEdit /></RequireAuth>} />
           <Route path="/notifications" element={<RequireAuth><Notifications /></RequireAuth>} />
           <Route path="/messages" element={<RequireAuth><ChatInbox /></RequireAuth>} />

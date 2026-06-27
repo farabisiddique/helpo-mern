@@ -13,6 +13,11 @@ const settingSchema = new mongoose.Schema(
     key: { type: String, default: 'global', unique: true, index: true },
     platformFeePercent: { type: Number, default: null },
     minWithdrawalAmount: { type: Number, default: null },
+
+    // Last-good FX rates (USD -> currency), cached by lib/fx.js so a brief
+    // outage of the live rate API doesn't break currency display.
+    fxRates: { type: Object, default: null },
+    fxRatesAt: { type: Date, default: null },
   },
   { timestamps: true }
 );

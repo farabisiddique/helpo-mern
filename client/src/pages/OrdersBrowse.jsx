@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { api } from '../api/client';
+import { Money } from '../context/CurrencyContext';
 
 const SORT_OPTIONS = [
   { value: 'newest',    label: 'Newest first' },
@@ -155,7 +156,7 @@ export default function OrdersBrowse() {
                 </p>
                 <div className="mt-auto d-flex justify-content-between align-items-center small">
                   <span className="text-muted">Max commission</span>
-                  <strong>${Number(o.maxCommission).toLocaleString()}</strong>
+                  <strong><Money usd={o.maxCommission} /></strong>
                 </div>
               </Link>
             </div>

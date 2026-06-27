@@ -4,6 +4,7 @@ import { api } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import CategoryMultiSelect from '../components/CategoryMultiSelect';
 import SkillMultiSelect from '../components/SkillMultiSelect';
+import { SUPPORTED, SYMBOLS, currencyForLocation } from '../lib/money';
 
 export default function ProfileEdit() {
   const { user, refresh } = useAuth();
@@ -20,6 +21,7 @@ export default function ProfileEdit() {
           name: u.name || '',
           designation: u.designation || '',
           location: u.location || '',
+          currency: u.currency || 'USD',
           bio: u.bio || '',
           avatarUrl: u.avatarUrl || '',
           coverUrl: u.coverUrl || '',
@@ -55,6 +57,7 @@ export default function ProfileEdit() {
         name: form.name.trim(),
         designation: form.designation.trim(),
         location: form.location.trim(),
+        currency: form.currency,
         bio: form.bio,
         avatarUrl: form.avatarUrl,
         coverUrl: form.coverUrl,
@@ -98,6 +101,26 @@ export default function ProfileEdit() {
             <div className="col-md-6 mb-3">
               <label className="form-label fw-semibold">Location</label>
               <input type="text" className="form-control" placeholder="e.g. San Francisco, CA" {...field('location')} />
+            </div>
+            <div className="col-md-6 mb-3">
+              <label className="form-label fw-semibold">Display currency</label>
+              <div className="d-flex gap-2">
+                <select className="form-select" {...field('currency')}>
+                  {SUPPORTED.map((c) => (
+                    <option key={c} value={c}>{SYMBOLS[c]} {c}</option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  className="btn btn-outline-secondary"
+                  style={{ whiteSpace: 'nowrap' }}
+                  onClick={() => setForm((f) => ({ ...f, currency: currencyForLocation(f.location) }))}
+                  title="Set from your location"
+                >
+                  From location
+                </button>
+              </div>
+              <div className="form-text">Amounts are charged in USD; this only changes how prices are shown to you.</div>
             </div>
           </div>
 

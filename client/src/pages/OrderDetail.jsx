@@ -3,6 +3,10 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import { Stars, StarsInput } from '../components/Stars';
+import { Money } from '../context/CurrencyContext';
+import BidBreakdown from '../components/BidBreakdown';
+import AttachmentUploader from '../components/AttachmentUploader';
+import SubmissionTimeline from '../components/SubmissionTimeline';
 
 function MessageButton({ orderId, helperId, label = 'Message', className = 'btn btn-outline-dark btn-sm' }) {
   const navigate = useNavigate();
@@ -51,7 +55,7 @@ export default function OrderDetail() {
   if (error) return <div className="page-container"><div className="alert alert-danger">{error}</div></div>;
   if (!data) return <div className="page-container"><p className="text-muted">Loading…</p></div>;
 
-  const { order, bids, reviews = [], viewerIsSeeker } = data;
+  const { order, bids, reviews = [], submissions = [], viewerIsSeeker } = data;
   const isAssignedHelper = order.helperId && order.helperId._id === user?.id;
   const myExistingBid = bids.find((b) => b.helperId._id === user?.id);
 
@@ -76,12 +80,12 @@ export default function OrderDetail() {
         <div className="d-flex flex-wrap gap-4">
           <div>
             <div className="text-muted small">Max commission</div>
-            <strong>${Number(order.maxCommission).toLocaleString()}</strong>
+            <strong><Money usd={order.maxCommission} /></strong>
           </div>
           {order.agreedCommission != null && (
             <div>
-              <div className="text-muted small">Agreed commission</div>
-              <strong>${Number(order.agreedCommission).toLocaleString()}</strong>
+              <div className="text-muted small">Agreed commission{order.escrowStatus === 'held' ? ' (in escrow)' : ''}</div>
+              <strong><Money usd={order.agreedCommission} /></strong>
             </div>
           )}
         </div>
@@ -99,9 +103,9 @@ export default function OrderDetail() {
         </div>
       )}
 
-      {user && viewerIsSeeker && <SeekerView order={order} bids={bids} reload={load} />}
+      {user && viewerIsSeeker && <SeekerView order={order} bids={bids} submissions={submissions} reload={load} />}
       {user && !viewerIsSeeker && isAssignedHelper && (
-        <HelperAssignedView order={order} myBid={myExistingBid} reload={load} />
+        <HelperAssignedView order={order} myBid={myExistingBid} submissions={submissions} reload={load} />
       )}
       {user && !viewerIsSeeker && !isAssignedHelper && (
         <BidderView order={order} myBid={myExistingBid} reload={load} />
@@ -235,8 +239,8 @@ function ReviewForm({ orderId, revieweeName, onSubmitted }) {
   );
 }
 
-async function safePost(path, reload) {
-  if (!confirm('Are you sure?')) return;
+async function safePost(path, reload, message = 'Are you sure?') {
+  if (!confirm(message)) return;
   try {
     await api(path, { method: 'POST' });
     await reload();
@@ -245,32 +249,122 @@ async function safePost(path, reload) {
   }
 }
 
-function SeekerView({ order, bids, reload }) {
+// Shared form for a Helper delivery or a Seeker revision request: a note +
+// file attachments. Requires at least a note or one file.
+function SubmissionForm({ heading, hint, submitLabel, path, reload }) {
+  const [text, setText] = useState('');
+  const [attachments, setAttachments] = useState([]);
+  const [error, setError] = useState(null);
+  const [busy, setBusy] = useState(false);
+
+  async function onSubmit(e) {
+    e.preventDefault();
+    setError(null);
+    if (!text.trim() && attachments.length === 0) {
+      setError('Add a note or attach at least one file.');
+      return;
+    }
+    setBusy(true);
+    try {
+      await api(path, { method: 'POST', body: { text: text.trim(), attachments } });
+      setText('');
+      setAttachments([]);
+      await reload();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <form onSubmit={onSubmit} className="bg-white border rounded-3 p-3 mt-2">
+      {heading && <h6 className="fw-bold mb-2">{heading}</h6>}
+      <textarea
+        className="form-control mb-2"
+        rows={3}
+        maxLength={5000}
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        placeholder={hint}
+      />
+      <AttachmentUploader value={attachments} onChange={setAttachments} />
+      {error && <div className="alert alert-danger py-2 mt-2 mb-0">{error}</div>}
+      <button type="submit" className="btn blackBtn mt-2" disabled={busy}>
+        {busy ? 'Sending…' : submitLabel}
+      </button>
+    </form>
+  );
+}
+
+function SeekerView({ order, bids, submissions, reload }) {
+  const [showRevision, setShowRevision] = useState(false);
+
+  async function acceptBid(bidId) {
+    if (!confirm('Accept this bid? The escrow held for this order drops to the agreed amount and the difference is refunded to your wallet.')) return;
+    try {
+      await api(`/bids/${bidId}/accept`, { method: 'POST' });
+      await reload();
+    } catch (err) {
+      alert(err.message);
+    }
+  }
+
   return (
     <>
       {order.status === 'completed' && (
-        <div className="alert alert-warning">
-          <strong>The Helper marked this order completed.</strong>
-          <p className="mb-2 mt-1">Verify it to release payment. (Wallet not yet built — verification just flips the status for now.)</p>
-          <button className="btn btn-success" onClick={() => safePost(`/orders/${order._id}/verify`, reload)}>
-            Verify completion
-          </button>
+        <div className="bg-white border rounded-3 p-4 mb-3">
+          <h3 className="fontInter fw-bold m-0">Review the submitted work</h3>
+          <p className="text-muted mt-1 mb-3">
+            Check the latest delivery below. Release payment if you're satisfied, or send it back with notes for changes.
+          </p>
+          <div className="d-flex gap-2 flex-wrap">
+            <button
+              className="btn btn-success"
+              onClick={() => safePost(`/orders/${order._id}/verify`, reload, 'Mark the work done and release payment to the Helper now? This cannot be undone.')}
+            >
+              <i className="bi bi-check2-circle"></i> Mark work done & release payment
+            </button>
+            <button className="btn btn-outline-dark" onClick={() => setShowRevision((s) => !s)}>
+              <i className="bi bi-arrow-counterclockwise"></i> Request a revision
+            </button>
+          </div>
+          {showRevision && (
+            <SubmissionForm
+              heading="Request a revision"
+              hint="What needs changing? Attach reference files if helpful."
+              submitLabel="Send revision request"
+              path={`/orders/${order._id}/revision`}
+              reload={reload}
+            />
+          )}
+        </div>
+      )}
+
+      {order.status === 'in_progress' && (
+        <div className="alert alert-primary">
+          The Helper is working on this order. You'll be notified when they submit the work for review.
         </div>
       )}
 
       {order.status === 'verified' && (
         <div className="alert alert-success">
-          You verified this order. Payment will release once wallet/escrow lands.
+          You marked this order done. The payment has been released to the Helper.
         </div>
       )}
 
       {order.status === 'open' && (
         <div className="mb-3">
-          <button className="btn btn-outline-danger btn-sm" onClick={() => safePost(`/orders/${order._id}/cancel`, reload)}>
+          <button
+            className="btn btn-outline-danger btn-sm"
+            onClick={() => safePost(`/orders/${order._id}/cancel`, reload, 'Cancel this order? The escrowed budget will be refunded to your wallet.')}
+          >
             Cancel this order
           </button>
         </div>
       )}
+
+      <SubmissionTimeline submissions={submissions} />
 
       <h3 className="fontInter fw-bold mt-4">Bids ({bids.length})</h3>
       {bids.length === 0 && (
@@ -296,7 +390,7 @@ function SeekerView({ order, bids, reload }) {
                 </div>
               </div>
               <div className="d-flex align-items-center gap-2">
-                <strong style={{ fontSize: '1.1rem' }}>${Number(b.amount).toLocaleString()}</strong>
+                <strong style={{ fontSize: '1.1rem' }}><Money usd={b.amount} /></strong>
                 <span className={`status-pill ${b.status}`}>{b.status}</span>
               </div>
             </div>
@@ -305,7 +399,7 @@ function SeekerView({ order, bids, reload }) {
               <MessageButton orderId={order._id} helperId={b.helperId._id} />
               {b.status === 'pending' && order.status === 'open' && (
                 <>
-                  <button className="btn btn-success btn-sm" onClick={() => safePost(`/bids/${b._id}/accept`, reload)}>
+                  <button className="btn btn-success btn-sm" onClick={() => acceptBid(b._id)}>
                     Accept bid
                   </button>
                   <button className="btn btn-outline-secondary btn-sm" onClick={() => safePost(`/bids/${b._id}/reject`, reload)}>
@@ -321,22 +415,39 @@ function SeekerView({ order, bids, reload }) {
   );
 }
 
-function HelperAssignedView({ order, myBid, reload }) {
+function HelperAssignedView({ order, myBid, submissions, reload }) {
+  const [showSubmit, setShowSubmit] = useState(false);
+  const hasDelivered = submissions.some((s) => s.type === 'delivery');
+
   return (
-    <div className="alert alert-primary">
-      <h3 className="fontInter fw-bold">You're assigned to this order</h3>
-      {myBid && <p>Your accepted bid: <strong>${Number(myBid.amount).toLocaleString()}</strong></p>}
-      <div className="d-flex gap-2 flex-wrap">
-        {myBid && <MessageButton orderId={order._id} helperId={myBid.helperId._id} label="Message seeker" className="btn btn-outline-primary btn-sm" />}
-        {order.status === 'in_progress' && (
-          <button className="btn blackBtn" onClick={() => safePost(`/orders/${order._id}/complete`, reload)}>
-            Mark as completed
-          </button>
-        )}
+    <>
+      <div className="alert alert-primary">
+        <h3 className="fontInter fw-bold">You're assigned to this order</h3>
+        {myBid && <p className="mb-2">Your accepted bid: <strong><Money usd={myBid.amount} /></strong></p>}
+        <div className="d-flex gap-2 flex-wrap">
+          {myBid && <MessageButton orderId={order._id} helperId={myBid.helperId._id} label="Message seeker" className="btn btn-outline-primary btn-sm" />}
+          {order.status === 'in_progress' && (
+            <button className="btn blackBtn" onClick={() => setShowSubmit((s) => !s)}>
+              <i className="bi bi-box-arrow-up"></i> {hasDelivered ? 'Resubmit work' : 'Submit work'}
+            </button>
+          )}
+        </div>
+        {order.status === 'completed' && <p className="mb-0 mt-2">Work submitted — waiting for the Seeker to review.</p>}
+        {order.status === 'verified' && <p className="mb-0 mt-2">Verified — the payment has been released to your wallet.</p>}
       </div>
-      {order.status === 'completed' && <p className="mb-0 mt-2">Waiting for the Seeker to verify…</p>}
-      {order.status === 'verified' && <p className="mb-0 mt-2">Verified. Payment will release once wallet/escrow lands.</p>}
-    </div>
+
+      {order.status === 'in_progress' && showSubmit && (
+        <SubmissionForm
+          heading={hasDelivered ? 'Resubmit your work' : 'Submit your work'}
+          hint="Add finishing notes — what you did, how to use it, anything the seeker should know."
+          submitLabel="Submit to seeker"
+          path={`/orders/${order._id}/submit`}
+          reload={reload}
+        />
+      )}
+
+      <SubmissionTimeline submissions={submissions} />
+    </>
   );
 }
 
@@ -345,6 +456,13 @@ function BidderView({ order, myBid, reload }) {
   const [message, setMessage] = useState('');
   const [error, setError] = useState(null);
   const [submitting, setSubmitting] = useState(false);
+  const [platformFeePercent, setPlatformFeePercent] = useState(null);
+
+  useEffect(() => {
+    api('/settings/public')
+      .then((d) => setPlatformFeePercent(d.platformFeePercent))
+      .catch(() => {});
+  }, []);
 
   async function submitBid(e) {
     e.preventDefault();
@@ -380,7 +498,8 @@ function BidderView({ order, myBid, reload }) {
           <h3 className="fontInter fw-bold m-0">Your bid</h3>
           <span className={`status-pill ${myBid.status}`}>{myBid.status}</span>
         </div>
-        <p>Amount: <strong>${Number(myBid.amount).toLocaleString()}</strong></p>
+        <p>Amount: <strong><Money usd={myBid.amount} /></strong></p>
+        <BidBreakdown amount={myBid.amount} platformFeePercent={platformFeePercent} />
         {myBid.message && <p className="text-muted small" style={{ whiteSpace: 'pre-wrap' }}>{myBid.message}</p>}
         <div className="d-flex gap-2 flex-wrap">
           <MessageButton orderId={order._id} helperId={myBid.helperId._id} label="Message seeker" />
@@ -407,7 +526,7 @@ function BidderView({ order, myBid, reload }) {
       <form onSubmit={submitBid}>
         <div className="mb-3">
           <label htmlFor="amount" className="form-label fw-semibold">
-            Your commission <span className="text-muted small">(max ${Number(order.maxCommission).toLocaleString()})</span>
+            Your commission (USD) <span className="text-muted small">(max <Money usd={order.maxCommission} />)</span>
           </label>
           <input
             id="amount"
@@ -421,6 +540,9 @@ function BidderView({ order, myBid, reload }) {
             required
           />
         </div>
+        {amount && Number(amount) > 0 && (
+          <BidBreakdown amount={amount} platformFeePercent={platformFeePercent} />
+        )}
         <div className="mb-3">
           <label htmlFor="message" className="form-label fw-semibold">
             Message <span className="text-muted small">(optional — pitch yourself)</span>

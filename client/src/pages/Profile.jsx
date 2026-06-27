@@ -3,6 +3,7 @@ import { Link, useParams } from 'react-router-dom';
 import { Tab, Tabs } from 'react-bootstrap';
 import { api } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
+import { Money } from '../context/CurrencyContext';
 import { Stars } from '../components/Stars';
 
 function initials(name = '') {
@@ -339,7 +340,7 @@ function HelpListPanel({ userId, kind }) {
             {o.category && <>{o.category} · </>}
             {kind === 'done' && o.seekerId?.name && <>posted by {o.seekerId.name}</>}
             {kind === 'received' && o.helperId?.name && <>helped by {o.helperId.name}</>}
-            {o.agreedCommission != null && <> · ${Number(o.agreedCommission).toLocaleString()}</>}
+            {o.agreedCommission != null && <> · <Money usd={o.agreedCommission} /></>}
           </div>
         </Link>
       ))}

@@ -17,6 +17,12 @@ const orderSchema = new mongoose.Schema(
     status: { type: String, enum: ORDER_STATUSES, default: 'open', index: true },
     completedAt: { type: Date, default: null },
     verifiedAt: { type: Date, default: null },
+
+    // Escrow: when a bid is accepted the agreed commission is debited from the
+    // seeker's wallet and held against this order (in USD cents), then released
+    // to the helper (minus the platform fee) when the seeker verifies.
+    escrowCents: { type: Number, default: 0 },
+    escrowStatus: { type: String, enum: ['none', 'held', 'released', 'refunded'], default: 'none' },
   },
   { timestamps: true }
 );
