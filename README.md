@@ -1,276 +1,342 @@
+<div align="center">
+
 # HELPO
 
-Web platform that connects **Seekers** (people who need help) with **Helpers** (people who can provide it). Seekers post Orders, Helpers bid on them, the Seeker accepts a bid, work is done, payment is released minus a 10% platform fee.
+### A peer-to-peer help marketplace — built full-stack, solo, from scratch.
 
-Built with the **MERN** stack: MongoDB, Express, React (Vite), Node.
+[![MERN Stack](https://img.shields.io/badge/Stack-MERN-47a248?style=flat-square&logo=mongodb&logoColor=white)](.)
+[![React](https://img.shields.io/badge/React-18-61dafb?style=flat-square&logo=react&logoColor=black)](.)
+[![Node.js](https://img.shields.io/badge/Node.js-Express-339933?style=flat-square&logo=nodedotjs&logoColor=white)](.)
+[![Socket.IO](https://img.shields.io/badge/Socket.IO-Realtime-010101?style=flat-square&logo=socketdotio&logoColor=white)](.)
+[![MongoDB](https://img.shields.io/badge/MongoDB-Transactions-47a248?style=flat-square&logo=mongodb&logoColor=white)](.)
+[![License](https://img.shields.io/badge/License-MIT-blue?style=flat-square)](.)
 
----
-
-## Prerequisites
-
-- **Node.js 18+** (check with `node -v`)
-- **npm 9+** (ships with Node)
-- **MongoDB** — either:
-  - a local install ([download](https://www.mongodb.com/try/download/community)), or
-  - a free **MongoDB Atlas** cluster ([atlas](https://www.mongodb.com/cloud/atlas/register))
+</div>
 
 ---
 
-## First-time setup
+HELPO connects people who need help (**Seekers**) with people who can provide it (**Helpers**). Seekers post orders with a max budget — budget is held in escrow the moment they post. Helpers browse and bid. Seeker accepts a bid, work happens, payment releases only after the Seeker signs off. The platform takes a 10% fee. One account, both roles.
 
-From the project root:
+The engineering here isn't toy-level: bid acceptance is an **atomic MongoDB transaction** that simultaneously accepts one bid, rejects all siblings, transitions the order, and refunds the unused escrow — all or nothing. Real-time chat runs on Socket.IO. The wallet is a double-entry ledger in integer USD cents. The admin dashboard controls platform fee and withdrawal thresholds at runtime, no redeploy.
 
-```powershell
+---
+
+## Features
+
+### Core Marketplace
+- **Post an Order** — describe what you need, set a max budget. Budget is held in escrow immediately (requires balance ≥ budget; throws `402` otherwise).
+- **Bid on Orders** — Helpers browse open orders, place bids with a commission amount. A fee-breakdown component shows you what you'd actually receive after the 10% cut.
+- **Atomic bid acceptance** — accepting a bid runs a single MongoDB transaction: accepted bid → `accepted`, all sibling bids → `rejected`, order → `in_progress`, unused escrow → refunded to Seeker. Partial failure rolls back everything.
+- **Work submission & revisions** — Helper submits delivery with notes + file attachments. Seeker can request revisions (bounces back to Helper) any number of times before releasing payment.
+- **Escrow release** — payment releases to Helper only when Seeker explicitly verifies. Platform fee deducted at release, not before.
+- **Order cancellation** — Seeker can cancel an open order at any time; held budget is refunded in full.
+
+### Auth
+- Email/password registration with **email verification** (token hashed server-side; raw token in link)
+- **Google OAuth** sign-in (auto-create or email-link existing account)
+- Password reset via email (1-hour expiry token)
+- JWT stored in `localStorage`; attached to every API call by the client wrapper
+- Separate **admin auth** with its own JWT claim (`kind: 'admin'`) and `localStorage` key — admin + user sessions can coexist in the same browser
+
+### Wallet & Payments
+- Each user has a **wallet** (integer USD cents) and an **immutable ledger** (every debit/credit written as a `WalletTransaction` row — `deposit`, `withdrawal`, `escrow_hold`, `escrow_release`, `platform_fee`, `refund`)
+- Deposit via simulated payment gateway (Luhn-validated card, test numbers, no real money, no keys needed)
+- Withdraw balance subject to admin-configured minimum
+- Multi-currency **display** (USD / EUR / BDT) over a USD base via live FX rates — balances are always stored in USD cents, never in a foreign currency
+- `server/src/lib/wallet.js` is the **only place that mutates balances** — all escrow operations (`holdEscrow`, `releaseEscrow`, `credit`, `debit`) live here and pass a Mongo session so they participate in the caller's transaction
+
+### Real-Time Chat
+- Buyers and sellers can message each other from the Order detail page
+- Socket.IO server with JWT auth on the handshake; each user joins room `user:<userId>`
+- Chat inbox with unread badges, message previews, time-ago labels
+- Speech-bubble UI (mine right / theirs left), date dividers, Enter-to-send
+- Auto-marks-read on thread open; `ChatBell` in navbar shows unread count
+
+### Profiles & Reviews
+- Full profile pages: avatar, cover photo, bio, designation, location, skills chips, portfolio gallery (lightbox), social links
+- Review system: 1–5 stars + text, one review per party per order, available only after Seeker verifies
+- Public profile stats: average rating, reviews count, orders helped, orders posted
+- User-proposed categories/skills — submitted pending, activated by admin
+
+### Search & Browse
+- Unified `/search` page: tabs for Orders / Helpers / Seekers, URL-driven (shareable links)
+- Order filters: keyword, category, location, min/max budget, status, sort
+- Helper/Seeker filters: keyword, skill, category, location, min rating, min orders, sort
+- All browse/search endpoints are **public** — no login required to look
+
+### Admin Dashboard
+- Separate login, dark sidebar shell, independent auth context
+- Platform-wide settings: fee percentage, minimum withdrawal (changed at runtime, stored in DB)
+- Category & Skill management: create, edit, delete, approve user-proposed entries
+- User and order list views with stats
+- Seeded demo admin: `admin@helpo.test` / `helpo1234`
+
+### Notifications
+- In-app notification bell with unread count + dropdown (last 15)
+- Full `/notifications` page with All / Unread tabs, time-grouped sections
+- Triggered after every meaningful state change: bid placed/accepted/rejected, work submitted, revision requested, payment released, review received
+- Polled every 30s + on window focus (no push in v1)
+
+---
+
+## Architecture
+
+```
+helpo2026/
+├── client/               # React 18 + Vite (port 5173 in dev)
+│   └── src/
+│       ├── admin/        # Admin auth context + shell
+│       ├── api/          # Fetch wrapper (attaches JWT, normalises errors)
+│       ├── auth/         # AuthContext (login / register / logout / refresh)
+│       ├── components/   # Stars, BidBreakdown, SubmissionTimeline, ...
+│       ├── context/      # CurrencyContext (FX rates + <Money> component)
+│       ├── hooks/        # useChatSocket, useUnreadCount, ...
+│       ├── lib/          # money.js, socket.js (lazy singleton)
+│       └── pages/        # Page components (React Router)
+│           └── admin/    # Admin dashboard pages
+└── server/               # Express + Mongoose (port 5000)
+    └── src/
+        ├── config/       # db.js (MongoDB connection)
+        ├── lib/          # wallet.js, notifications.js, socket, mailer, fx, gateway
+        ├── middleware/   # requireAuth, optionalAuth, requireAdmin, upload
+        ├── models/       # Mongoose schemas (User, Order, Bid, Review, Wallet, ...)
+        └── routes/       # Express routers (auth, orders, bids, users, chat, wallet, admin, ...)
+```
+
+**Data flow at a glance:**
+
+- Vite proxies `/api/*`, `/uploads/*`, `/socket.io/*` to Express in dev — no CORS friction
+- Client fetch wrapper reads `localStorage('helpo.token')` and attaches `Authorization: Bearer` to every request
+- `requireAuth` middleware decodes the JWT and sets `req.userId` — no DB hit unless the route needs the user document
+- Mutations (order creation, bid acceptance, escrow release) open a `mongoose.startSession()` and wrap the critical operations in `session.withTransaction()` — if Mongo aborts, the HTTP response returns an error and nothing persists
+
+---
+
+## Tech Stack
+
+| Layer | Technology |
+|---|---|
+| Frontend | React 18, React Router, Vite, Bootstrap 5.3, Bootstrap Icons |
+| Backend | Node.js, Express.js |
+| Database | MongoDB (Mongoose ODM) with multi-document transactions |
+| Realtime | Socket.IO (server + client) |
+| Auth | JWT (`jsonwebtoken`), bcrypt, Google OAuth (`google-auth-library`) |
+| Email | Nodemailer (SMTP / console fallback in dev) |
+| Payments | Simulated gateway (Luhn validation, test card numbers) |
+| FX | Live rates from open.er-api.com, 1h cache, hard-coded fallback |
+| File uploads | Multer → local disk (`server/uploads/`) |
+| Dev tooling | `concurrently` (both servers from one terminal), Vite HMR |
+
+---
+
+## The Escrow Lifecycle
+
+This is the most important piece of engineering in the codebase.
+
+```
+1. Seeker posts Order  →  holdEscrow(seeker, maxCommission)
+   Order.escrowStatus = 'held'
+   Seeker wallet debited immediately (402 if balance insufficient)
+
+2. Seeker accepts a Bid  →  atomic transaction (bids.js POST /api/bids/:id/accept)
+   ┌── bid.status        = 'accepted'
+   ├── all sibling bids  = 'rejected'
+   ├── order.status      = 'in_progress'
+   ├── order.escrowCents reduced to agreedCommission
+   └── credit(seeker, maxCommission − agreedCommission)   ← refund of unused budget
+   (rolls back entirely if any step fails)
+
+3. Helper submits work  →  order.status = 'completed'
+   Seeker can request revisions  →  order.status = 'in_progress'  (repeat as needed)
+
+4. Seeker verifies  →  releaseEscrow(helper, agreedCommission, feePercent)
+   ┌── credit(helper, agreedCommission − platformFee)
+   └── platform_fee ledger row booked (userId: null)
+   Order.escrowStatus = 'released'
+
+5. Cancel (open orders only)  →  credit(seeker, heldAmount)
+   Order.escrowStatus = 'refunded'
+```
+
+All mutations in steps 2, 4, and 5 run inside `mongoose.startSession()` + `withTransaction()`. The wallet module (`server/src/lib/wallet.js`) receives the session and writes both the balance update and the ledger row in the same transaction — impossible to have one without the other.
+
+---
+
+## Quick Start
+
+### Prerequisites
+- Node.js 18+
+- MongoDB (local install or a free Atlas cluster)
+
+### 1. Install
+
+```bash
+# from the repo root
 npm run install:all
 ```
 
-This installs dependencies in three places: root (for `concurrently`), `server/`, and `client/`.
-
-If that script fails on your shell, run them one at a time:
-
-```powershell
+Or individually:
+```bash
 npm install
 npm install --prefix server
 npm install --prefix client
 ```
 
----
+### 2. Configure
 
-## Configuration (`.env` files)
+Copy both env examples and fill in the values:
 
-Two `.env` files ship with placeholder values — edit them, don't commit them. They are git-ignored.
+```bash
+cp server/.env.example server/.env
+cp client/.env.example client/.env
+```
 
-### `server/.env`
+**`server/.env` (minimum for local dev):**
+```env
+PORT=5000
+MONGO_URI=mongodb://127.0.0.1:27017/helpo
+JWT_SECRET=<any long random string>
+# SMTP_HOST — leave blank to print emails to console instead
+GOOGLE_CLIENT_ID=<from Google Cloud Console, optional>
+```
 
-| Key | Purpose |
-|---|---|
-| `PORT` | Port the Express API listens on. Default `5000`. |
-| `NODE_ENV` | `development` or `production`. |
-| `CLIENT_ORIGIN` | Allowed CORS origin. Set to your client URL. |
-| `MONGO_URI` | Mongo connection string (local or Atlas). |
-| `JWT_SECRET` | **Change this.** Long random string used to sign JWTs. |
-| `JWT_EXPIRES_IN` | Token lifetime, e.g. `7d`, `1h`. |
-| `SMTP_HOST` | SMTP server for outgoing email (verification + password reset). Leave blank in dev to log links to the console. |
-| `SMTP_PORT` | SMTP port. `587` for STARTTLS, `465` for implicit TLS. |
-| `SMTP_USER` / `SMTP_PASS` | SMTP credentials. |
-| `SMTP_SECURE` | `true` for port 465, `false` otherwise. |
-| `MAIL_FROM` | "From" header. Some providers require a verified sender. |
-| `GOOGLE_CLIENT_ID` | Google OAuth Client ID (Web application). Leave blank to disable the "Continue with Google" button. |
+**`client/.env`:**
+```env
+VITE_API_URL=http://localhost:5000
+VITE_GOOGLE_CLIENT_ID=<same as server, optional>
+```
 
-A reference copy lives at `server/.env.example`.
+### 3. Seed demo data (optional but recommended)
 
-> Platform fee % and minimum withdrawal amount are **not** in `.env` — they're admin-managed at `/admin/settings`. Built-in defaults (used until an admin saves a value) live in `server/src/lib/settings.js`.
+```bash
+npm run seed --prefix server
+```
 
-### `client/.env`
+Creates 8 users, 14 orders across all statuses, 22 bids, reviews, wallets with starting balances, and an admin account.
 
-| Key | Purpose |
-|---|---|
-| `VITE_API_URL` | Where the React dev server proxies `/api/*` requests to. Default `http://localhost:5000`. |
-| `VITE_GOOGLE_CLIENT_ID` | Same OAuth Client ID as the server's `GOOGLE_CLIENT_ID`. Must match exactly. |
+**Demo credentials:**
+| Account | Email | Password |
+|---|---|---|
+| Regular user | `demo@helpo.test` | `helpo1234` |
+| Admin | `admin@helpo.test` | `helpo1234` |
 
-A reference copy lives at `client/.env.example`.
+**Test card (deposit):** `4242 4242 4242 4242` — any future expiry, any CVV
+**Decline card:** `4000 0000 0000 0002`
 
-> Vite only exposes env vars prefixed with `VITE_` to the browser bundle. Anything else stays private.
+### 4. Run
 
----
-
-## Running locally
-
-Start both the API and the React app together:
-
-```powershell
+```bash
+# both servers (from repo root)
 npm run dev
 ```
 
-This runs `concurrently` and gives you two streams of logs (`server` in blue, `client` in green).
-
-| Process | URL |
-|---|---|
-| React app (Vite) | http://localhost:5173 |
-| Express API | http://localhost:5000 |
-| Health check | http://localhost:5000/api/health |
-
-The Vite dev server proxies `/api/*` requests to the Express server, so the React code can `fetch('/api/...')` without worrying about CORS in development.
-
-### Run them separately
-
-If you only want one side up:
-
-```powershell
-npm run dev --prefix server
-npm run dev --prefix client
-```
+- Frontend: http://localhost:5173
+- API: http://localhost:5000
+- Admin: http://localhost:5173/admin
 
 ---
 
-## Verifying it works
+## API Overview
 
-1. Run `npm run dev`.
-2. Open http://localhost:5173 — you should see the HELPO landing page.
-3. Hit http://localhost:5000/api/health — `db` will read `connected` if MongoDB is reachable, `disconnected` otherwise. The server intentionally keeps running even without a DB so you can verify the HTTP layer first.
+All endpoints are prefixed `/api`. Auth endpoints return `{ token, user }`. Protected routes require `Authorization: Bearer <token>`.
 
----
-
-## Useful URLs
-
-| Path | What it is |
-|---|---|
-| `/` | Home — hero search routes to `/search` |
-| `/search` | Unified search: kind tabs for Orders / Helpers / Seekers |
-| `/orders` | Browse open orders |
-| `/orders/new` | Post a help request (auth) |
-| `/helpers` | Find helpers |
-| `/messages` | Chat inbox (auth) |
-| `/notifications` | Notification log (auth) |
-| `/profile/edit` | Edit your profile (auth) |
-| `/admin/login` | Admin login (separate from user login) |
-| `/admin` | Admin dashboard (stats / settings / categories / skills / users / orders) |
-
----
-
-## Project layout
-
-```
-helpo2026/
-├── client/                 # React app (Vite)
-│   ├── src/
-│   │   ├── App.jsx
-│   │   └── main.jsx
-│   ├── index.html
-│   ├── vite.config.js
-│   └── .env(.example)
-├── server/                 # Express API
-│   ├── src/
-│   │   ├── config/db.js    # Mongo connection
-│   │   ├── routes/         # HTTP routes
-│   │   └── index.js        # Entry point
-│   └── .env(.example)
-├── package.json            # Root — runs both with `concurrently`
-├── .gitignore
-├── CLAUDE.md               # Guidance for AI assistants
-└── README.md
-```
-
----
-
-## Production builds
-
-```powershell
-npm run build --prefix client     # outputs client/dist/
-npm start --prefix server         # runs Express in production mode
-```
-
-You'll typically deploy `client/dist/` to a static host (Vercel, Netlify, Cloudflare Pages) and the Express server to a Node host (Render, Railway, Fly.io). Set `VITE_API_URL` at build time to your deployed API URL.
-
----
-
-## Demo data (seeder)
-
-To populate the database with a realistic dataset for demoing the prototype:
-
-```powershell
-npm run seed
-```
-
-This **wipes** every collection (users, orders, bids, reviews, notifications, chats, admins, settings, categories, skills) and re-seeds a curated dataset: 8 users, 14 orders covering every status, 22+ bids covering every status, 12+ reviews with mutual ratings, 8 notifications (4 unread for the demo user), 3 chat threads (one with an unread message), 9 categories, ~34 skills, the default Settings doc, and one admin account. All seeded users (and the admin) share the password `helpo1234`.
-
-**Recommended demo login:** `demo@helpo.test` — this account has activity in every UI state (open orders with bids waiting for review, in-progress orders, a completed order ready to verify, accepted bids on others' orders, and a verified completed flow).
-
-**Admin login:** `admin@helpo.test` / `helpo1234` (same password). The admin dashboard is at [http://localhost:5173/admin](http://localhost:5173/admin) — separate login, completely independent of the regular user session.
-
-Re-run `npm run seed` any time to reset to a clean demo state.
-
-## API endpoints
-
-| Method | Path | Auth? | Purpose |
+### Auth
+| Method | Path | Auth | Description |
 |---|---|---|---|
-| GET | `/api/health` | no | Server + DB status |
-| POST | `/api/auth/register` | no | Body: `{ email, password, name }` → `{ message, email }`. Sends a verification email; no JWT returned. |
-| POST | `/api/auth/login` | no | Body: `{ email, password }` → `{ token, user }`. Returns 403 `{ code: 'email_not_verified' }` if unverified. |
-| GET | `/api/auth/me` | yes | Current user (decoded from JWT) |
-| POST | `/api/auth/verify-email` | no | Body: `{ token }` (from the email link) → `{ token, user }`. Auto-logs in on success. |
-| POST | `/api/auth/resend-verification` | no | Body: `{ email }`. Re-issues a verification link. Always 200 (no account-existence leak). |
-| POST | `/api/auth/forgot-password` | no | Body: `{ email }`. Emails a reset link. Always 200 (no account-existence leak). |
-| POST | `/api/auth/reset-password` | no | Body: `{ token, password }` → `{ token, user }`. Auto-logs in on success. |
-| POST | `/api/auth/google` | no | Body: `{ credential }` (Google ID token) → `{ token, user }`. Verifies via Google, auto-links by email, creates a new user if none. |
-| GET | `/api/chat/threads` | yes | My chat inbox: list of threads with other party, last message, unread count. |
-| GET | `/api/chat/unread` | yes | `{ unread, unreadThreads }` total for the navbar badge. |
-| POST | `/api/chat/threads` | yes | Create-or-fetch a thread. Body: `{ orderId, helperId? }`. Only allowed once a bid exists. |
-| GET | `/api/chat/threads/:id` | yes | Thread metadata (participants + order ref). Must be a participant. |
-| GET | `/api/chat/threads/:id/messages` | yes | Paginated history. `?before=<msgId>&limit=50`. |
-| POST | `/api/chat/threads/:id/messages` | yes | Send a message. Body: `{ text }`. Broadcasts via socket to both parties. |
-| POST | `/api/chat/threads/:id/read` | yes | Mark this thread as read by me (zeroes my unread counter). |
-| GET | `/api/categories` | no | Public list of approved + active categories. Used by OrderNew, the home-page slider, the HelpersBrowse filter, and the profile-edit multi-select. |
-| POST | `/api/categories` | yes | Propose a new category. Body: `{ name }`. Creates a pending Category awaiting admin approval; returns it. |
-| GET | `/api/categories/mine?slugs=a,b,c` | yes | Resolve a list of slugs to names (used by the profile-edit chip rendering). Pending categories are only returned to the user who proposed them. |
-| GET | `/api/skills` | no | Public list of approved + active skills. Used by the profile-edit multi-select. |
-| POST | `/api/skills` | yes | Propose a new skill. Body: `{ name }`. Creates a pending Skill awaiting admin approval. |
-| GET | `/api/skills/mine?slugs=a,b,c` | yes | Resolve slugs to names. Pending skills are only returned to the proposer. |
-| POST | `/api/admin/auth/login` | no | Admin login. Returns `{ token, admin }`. JWT carries `kind: 'admin'`. |
-| GET | `/api/admin/auth/me` | admin | Current admin (decoded from admin JWT). |
-| GET | `/api/admin/stats` | admin | Dashboard counts: users, orders by status, bids by status, reviews, chat, top categories. |
-| GET | `/api/admin/settings` | admin | Platform settings (overrides env defaults). |
-| PATCH | `/api/admin/settings` | admin | Update `platformFeePercent` and/or `minWithdrawalAmount`. |
-| GET | `/api/admin/categories` | admin | All categories (including inactive). |
-| POST | `/api/admin/categories` | admin | Create a category. Body: `{ slug, name, description?, iconName?, sortOrder?, active? }`. |
-| PATCH | `/api/admin/categories/:id` | admin | Update a category (slug immutable). |
-| DELETE | `/api/admin/categories/:id` | admin | Delete a category. Also `$pull`s the slug from every User's `categories` array. |
-| POST | `/api/admin/categories/:id/approve` | admin | Approve a user-proposed (pending) category — flips `pending: false, active: true`. |
-| GET | `/api/admin/skills` | admin | All skills (including pending). |
-| POST | `/api/admin/skills` | admin | Create a skill. Body: `{ slug, name, description?, sortOrder?, active? }`. |
-| PATCH | `/api/admin/skills/:id` | admin | Update a skill (slug immutable). |
-| DELETE | `/api/admin/skills/:id` | admin | Delete a skill. Also `$pull`s the slug from every User's `skills` array. |
-| POST | `/api/admin/skills/:id/approve` | admin | Approve a user-proposed (pending) skill. |
-| GET | `/api/admin/users` | admin | List/search users. `?q=` filters by name/email. |
-| GET | `/api/admin/orders` | admin | List/search orders. `?q=`, `?status=`. |
-| POST | `/api/orders` | yes | Create an Order. Body: `{ title, description, category?, maxCommission }`. Holds `maxCommission` in escrow from your wallet — fails `402` if balance is too low. |
-| GET | `/api/orders` | optional | Browse open Orders. Filters: `?q`, `?category`, `?location`, `?minPrice`, `?maxPrice`, `?sort=newest\|priceAsc\|priceDesc`. Excludes your own when signed in. |
-| GET | `/api/orders/mine` | yes | Orders I posted, with bid counts |
-| GET | `/api/orders/:id` | optional | Order detail. Bids visible only to the seeker (all) or the authenticated bidder (their own). |
-| POST | `/api/orders/:id/submit` | yes | Assigned Helper submits work (`in_progress` → `completed`). Body: `{ text?, attachments? }`. (`/complete` is a no-body alias.) |
-| POST | `/api/orders/:id/revision` | yes | Seeker requests changes (`completed` → `in_progress`). Body: `{ text?, attachments? }`. |
-| POST | `/api/orders/:id/verify` | yes | Seeker marks work done (`completed` → `verified`); releases escrow to the Helper minus the platform fee |
-| POST | `/api/orders/:id/cancel` | yes | Seeker cancels an `open` order; refunds the held budget; pending bids auto-rejected |
-| POST | `/api/orders/:orderId/bids` | yes | Place a bid. Body: `{ amount, message? }` |
-| GET | `/api/bids/mine` | yes | Bids I've placed |
-| POST | `/api/bids/:id/accept` | yes | Seeker accepts a bid (atomic — see CLAUDE.md). Refunds the held budget − bid difference to the Seeker. |
-| POST | `/api/bids/:id/reject` | yes | Seeker rejects one specific bid |
-| POST | `/api/bids/:id/withdraw` | yes | Helper withdraws their own pending bid |
-| GET | `/api/users/search` | no | Search users. Filters: `?q`, `?location`, `?skill`, `?category`, `?minRating`, `?role=helper\|seeker`, `?minHelpedDone`, `?minSoughtDone`, `?sort=topRated\|newest\|mostHelped\|mostPosted`. Response includes `helpedDone` and `soughtDone` counts per user. |
-| GET | `/api/users/:id` | no | Public profile + computed stats (avgRating, reviewCount, helpedDone, soughtDone) |
-| PATCH | `/api/users/me` | yes | Update own profile. Body: `{ name?, designation?, bio?, location?, avatarUrl?, coverUrl?, skills?, categories?, portfolio?, socials? }`. `skills` and `categories` are arrays of slugs (validated against the Skill / Category collections); `portfolio` is an array of image URLs capped at 24. |
-| GET | `/api/users/:id/reviews` | no | Reviews left about this user |
-| GET | `/api/users/:id/orders/done` | no | Verified/completed orders this user helped on |
-| GET | `/api/users/:id/orders/received` | no | Orders posted by this user |
-| GET | `/api/reviews/featured` | no | Recent 4★+ reviews for the home-page testimonials |
-| POST | `/api/orders/:orderId/reviews` | yes | Leave a review on a verified order. Body: `{ rating, text }`. Server picks the reviewee. |
-| GET | `/api/notifications` | yes | My notifications + `unreadCount`. `?limit=20`. |
-| POST | `/api/notifications/:id/read` | yes | Mark one notification as read |
-| POST | `/api/notifications/read-all` | yes | Mark all my notifications as read |
-| POST | `/api/uploads` | yes | Upload an image (multipart, field name `file`). Returns `{ url }` like `/uploads/1715...png`. JPEG/PNG/WebP/GIF, max 5 MB. |
-| POST | `/api/uploads/file` | yes | Upload a work-deliverable attachment (multipart, field `file`). Returns `{ url, name, size, mime }`. Images/PDF/Office/zip/text, max 25 MB. |
-| GET | `/api/wallet` | yes | My wallet balance (cents) + the minimum-withdrawal amount. |
-| GET | `/api/wallet/transactions` | yes | My ledger, paginated. `?page=1`. |
-| POST | `/api/wallet/deposit` | yes | Add funds. Body: `{ amount, card:{ number, exp, cvc } }`. Simulated gateway. |
-| POST | `/api/wallet/withdraw` | yes | Withdraw. Body: `{ amount, destination }`. Enforces the minimum. |
-| GET | `/api/settings/public` | no | Public settings the money UI needs: `{ platformFeePercent, minWithdrawalAmount }`. |
-| GET | `/api/fx/rates` | no | Live USD-base FX rates: `{ base:'USD', rates:{ USD, EUR, BDT } }`. |
+| POST | `/auth/register` | — | Register; sends verification email |
+| POST | `/auth/login` | — | Login; returns JWT |
+| POST | `/auth/google` | — | Google OAuth sign-in |
+| POST | `/auth/verify-email` | — | Verify email token |
+| POST | `/auth/forgot-password` | — | Send reset link |
+| POST | `/auth/reset-password` | — | Set new password |
+| GET | `/auth/me` | ✓ | Current user from token |
 
-Money is stored in a single base currency (**USD**, integer cents); EUR/BDT are display-only conversions. The payment gateway (`server/src/lib/gateway.js`) is a **simulation** — it validates cards (test card `4242 4242 4242 4242` succeeds, `4000 0000 0000 0002` declines) and moves no real money.
+### Orders & Bids
+| Method | Path | Auth | Description |
+|---|---|---|---|
+| GET | `/orders` | optional | Browse open orders (filterable) |
+| POST | `/orders` | ✓ | Post order; holds budget in escrow |
+| GET | `/orders/mine` | ✓ | Seeker's own orders |
+| GET | `/orders/:id` | optional | Order detail + bids + timeline |
+| POST | `/orders/:orderId/bids` | ✓ | Place a bid |
+| POST | `/bids/:id/accept` | ✓ | Accept bid (atomic transaction) |
+| POST | `/orders/:id/submit` | ✓ | Helper submits work |
+| POST | `/orders/:id/revision` | ✓ | Seeker requests revision |
+| POST | `/orders/:id/verify` | ✓ | Seeker releases payment |
+| POST | `/orders/:id/cancel` | ✓ | Cancel open order; refunds escrow |
 
-Authenticated requests must send `Authorization: Bearer <token>`. The React client stores the token in `localStorage` and attaches it automatically.
+### Users & Search
+| Method | Path | Auth | Description |
+|---|---|---|---|
+| GET | `/users/search` | optional | Search helpers/seekers |
+| GET | `/users/:id` | optional | Public profile + stats |
+| PATCH | `/users/me` | ✓ | Update profile |
+| GET | `/users/:id/reviews` | optional | Reviews about this user |
 
-**Realtime**: Socket.IO is mounted on the same HTTP server (path `/socket.io/*`). The client opens a single connection on login (authenticated via the JWT in the handshake) and joins a personal `user:<id>` room. The chat REST routes emit `message:new` and `thread:read` events to that room when something changes, so every tab/device stays in sync. The Vite dev proxy forwards `/socket.io/*` (websocket + polling) to the API server.
+### Chat
+| Method | Path | Auth | Description |
+|---|---|---|---|
+| GET | `/chat/threads` | ✓ | Inbox |
+| POST | `/chat/threads` | ✓ | Open/fetch thread for an order |
+| GET | `/chat/threads/:id/messages` | ✓ | Message history (paginated) |
+| POST | `/chat/threads/:id/messages` | ✓ | Send message (broadcasts via Socket.IO) |
 
-## What's not built yet
+### Wallet
+| Method | Path | Auth | Description |
+|---|---|---|---|
+| GET | `/wallet` | ✓ | Balance + min withdrawal |
+| GET | `/wallet/transactions` | ✓ | Ledger history |
+| POST | `/wallet/deposit` | ✓ | Add funds (card) |
+| POST | `/wallet/withdraw` | ✓ | Withdraw balance |
 
-Marketplace core + profiles + reviews + image uploads + email verification & password reset + Google sign-in + realtime chat + admin dashboard + **wallet/escrow + multi-currency** are in. Next features, roughly in order:
+### Admin (separate token)
+| Method | Path | Auth | Description |
+|---|---|---|---|
+| POST | `/admin/auth/login` | — | Admin login |
+| GET | `/admin/stats` | admin | Platform-wide counts |
+| GET/PATCH | `/admin/settings` | admin | Platform fee %, min withdrawal |
+| GET/POST/PATCH/DELETE | `/admin/categories` | admin | Category management |
+| POST | `/admin/categories/:id/approve` | admin | Approve user-proposed category |
+| GET | `/admin/users` | admin | User list |
+| GET | `/admin/orders` | admin | Order list |
 
-1. **Real payment provider** — the gateway is currently simulated (`server/src/lib/gateway.js`). Implement `charge`/`payout` against a real provider (and add webhook/async settlement if it isn't synchronous); the wallet/escrow core stays the same.
-2. **Disputes & refunds** — no way to reverse a held/released escrow yet (orders can't be cancelled after acceptance).
-3. **Apple Sign In** — needs an Apple Developer account ($99/yr). Button is in the UI but disabled until configured.
-4. **Cloud object storage** — uploads currently go to the API server's local disk (`server/uploads/`). Fine on a VPS with persistent storage; switch to S3 / R2 / Cloudinary before deploying to ephemeral hosts (Render free tier, Railway, Fly).
+---
 
-> HELPO uses **one account, both roles**: a single user can post Orders as a Seeker and place Bids as a Helper. The User model has no `role` field by design.
+## Deployment Notes
 
-See `CLAUDE.md` for invariants worth getting right early (especially around bid acceptance and the verification step).
+**Frontend** — build to static files and deploy to Vercel, Netlify, or Cloudflare Pages:
+```bash
+npm run build --prefix client   # outputs to client/dist/
+```
+Set `VITE_API_URL` to your deployed API URL at build time.
+
+**Backend** — deploy to Render, Railway, Fly.io, or a Linux VPS:
+```bash
+npm start --prefix server
+```
+
+> **File uploads:** currently stored on local disk (`server/uploads/`). This breaks on ephemeral hosts (Render free tier, Railway, Fly). Before deploying there, swap `server/src/middleware/upload.js` to write to S3 or R2 — the rest of the code uses the returned URL and doesn't care where it points.
+
+> **MongoDB Atlas:** the DNS workaround in `server/src/index.js` (`dns.setServers(['8.8.8.8','1.1.1.1'])`) is load-bearing for Atlas SRV URIs on some networks. Don't remove it.
+
+---
+
+## Roadmap
+
+- [ ] Real payment gateway integration (implement `charge`/`payout` in `lib/gateway.js`)
+- [ ] Dispute & refund flow (no cancellation path after acceptance in v1)
+- [ ] Cloud file storage (S3/R2) to replace local disk uploads
+- [ ] ESLint + unit tests (wallet and escrow logic especially deserves coverage)
+- [ ] Typing indicators and read receipts in chat
+- [ ] Push notifications (WebSockets or service worker)
+
+---
+
+## Built By
+
+**Earshadul Bari Siddique (Farabi)**
+Full-Stack Engineer · AI Application Builder · Dhaka, Bangladesh
+
+[![Portfolio](https://img.shields.io/badge/Portfolio-farabisiddique.com-00d4ff?style=flat-square)](https://farabisiddique.com)
+[![LinkedIn](https://img.shields.io/badge/LinkedIn-farabisiddique-0077b5?style=flat-square&logo=linkedin&logoColor=white)](https://www.linkedin.com/in/farabisiddique/)
+[![GitHub](https://img.shields.io/badge/GitHub-farabisiddique-181717?style=flat-square&logo=github&logoColor=white)](https://github.com/farabisiddique)
