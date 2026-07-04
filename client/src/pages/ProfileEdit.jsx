@@ -4,6 +4,7 @@ import { api } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import CategoryMultiSelect from '../components/CategoryMultiSelect';
 import SkillMultiSelect from '../components/SkillMultiSelect';
+import LocationPicker from '../components/LocationPicker';
 import { SUPPORTED, SYMBOLS, currencyForLocation } from '../lib/money';
 
 export default function ProfileEdit() {
@@ -21,6 +22,8 @@ export default function ProfileEdit() {
           name: u.name || '',
           designation: u.designation || '',
           location: u.location || '',
+          lat: u.lat ?? null,
+          lng: u.lng ?? null,
           currency: u.currency || 'USD',
           bio: u.bio || '',
           avatarUrl: u.avatarUrl || '',
@@ -57,6 +60,8 @@ export default function ProfileEdit() {
         name: form.name.trim(),
         designation: form.designation.trim(),
         location: form.location.trim(),
+        lat: form.lat,
+        lng: form.lng,
         currency: form.currency,
         bio: form.bio,
         avatarUrl: form.avatarUrl,
@@ -99,10 +104,6 @@ export default function ProfileEdit() {
               <input type="text" className="form-control" placeholder="e.g. Web Developer" {...field('designation')} />
             </div>
             <div className="col-md-6 mb-3">
-              <label className="form-label fw-semibold">Location</label>
-              <input type="text" className="form-control" placeholder="e.g. San Francisco, CA" {...field('location')} />
-            </div>
-            <div className="col-md-6 mb-3">
               <label className="form-label fw-semibold">Display currency</label>
               <div className="d-flex gap-2">
                 <select className="form-select" {...field('currency')}>
@@ -122,6 +123,14 @@ export default function ProfileEdit() {
               </div>
               <div className="form-text">Amounts are charged in USD; this only changes how prices are shown to you.</div>
             </div>
+          </div>
+
+          <div className="mb-3">
+            <label className="form-label fw-semibold">Location</label>
+            <LocationPicker
+              value={{ location: form.location, lat: form.lat, lng: form.lng }}
+              onChange={({ location, lat, lng }) => setForm((f) => ({ ...f, location, lat, lng }))}
+            />
           </div>
 
           <div className="mb-3">

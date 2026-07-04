@@ -43,7 +43,8 @@ const SAMPLE_USERS = [
   {
     email: 'demo@helpo.test', name: 'Demo User',
     designation: 'Full Stack Developer',
-    location: 'San Francisco, CA',
+    location: 'Boston, MA',
+    lat: 42.3601, lng: -71.0589, // Downtown Boston
     bio: "I'm here to test HELPO end-to-end. Build websites by day, edit podcasts by night, and have done a few people's taxes on the side. Always up for an interesting problem.",
     avatarUrl: '/img/propic.jpg',
     coverUrl: '/img/profCover.jpeg',
@@ -55,7 +56,8 @@ const SAMPLE_USERS = [
   {
     email: 'alice@helpo.test', name: 'Alice Chen',
     designation: 'Web Developer',
-    location: 'New York, NY',
+    location: 'Cambridge, MA',
+    lat: 42.3736, lng: -71.1097, // Cambridge — ~4 km from downtown Boston
     bio: 'Front-end engineer with 6 years of experience. Weekend handywoman. I help neighbors with everything from React bugs to flat-pack furniture.',
     skills: ['React', 'TypeScript', 'CSS', 'Furniture assembly'],
     categories: ['web dev', 'handyman'],
@@ -64,7 +66,8 @@ const SAMPLE_USERS = [
   {
     email: 'bob@helpo.test', name: 'Bob Martinez',
     designation: 'Mover & Handyman',
-    location: 'Austin, TX',
+    location: 'Somerville, MA',
+    lat: 42.3876, lng: -71.0995, // Somerville — ~4.5 km from downtown Boston
     bio: 'Have truck, will travel. 10+ years of moving heavy things, hanging shelves, and assembling things from confusing instructions.',
     skills: ['Moving', 'Furniture assembly', 'Light handyman'],
     categories: ['errands', 'handyman'],
@@ -73,7 +76,8 @@ const SAMPLE_USERS = [
   {
     email: 'carol@helpo.test', name: 'Carol Singh',
     designation: 'Audio Engineer',
-    location: 'Seattle, WA',
+    location: 'Back Bay, Boston, MA',
+    lat: 42.3503, lng: -71.0810, // Back Bay — ~2 km from downtown Boston
     bio: 'Audio engineer at a podcast network. I edit conversations into stories. Logic Pro and iZotope RX are my best friends.',
     skills: ['Logic Pro', 'iZotope RX', 'Mastering', 'Mixing'],
     categories: ['media'],
@@ -83,7 +87,8 @@ const SAMPLE_USERS = [
   {
     email: 'david@helpo.test', name: "David O'Brien",
     designation: 'Math Tutor',
-    location: 'Chicago, IL',
+    location: 'Fenway, Boston, MA',
+    lat: 42.3429, lng: -71.0965, // Fenway — ~3.5 km from downtown Boston
     bio: 'Former high-school math teacher, now tutoring K–12 and undergrad. Algebra, geometry, calculus, stats. Patient, methodical, no shame in not knowing — yet.',
     skills: ['Algebra', 'Calculus', 'SAT prep', 'Statistics'],
     categories: ['tutoring'],
@@ -93,6 +98,7 @@ const SAMPLE_USERS = [
     email: 'eve@helpo.test', name: 'Eve Yamamoto',
     designation: 'CPA',
     location: 'Boston, MA',
+    lat: 42.3555, lng: -71.0655, // Financial District — ~1 km from downtown Boston
     bio: 'Licensed CPA, 8 years filing personal and small-business returns. Specialty in rental property and freelancer income. Plain-English tax explanations on request.',
     skills: ['Tax filing', 'Bookkeeping', 'QuickBooks', 'Schedule E'],
     categories: ['tax'],
@@ -102,6 +108,7 @@ const SAMPLE_USERS = [
     email: 'frank@helpo.test', name: 'Frank Müller',
     designation: 'IT Consultant',
     location: 'Denver, CO',
+    lat: 39.7392, lng: -104.9903, // Denver — deliberately far, so radius search excludes him
     bio: 'IT consultant. I make wifi work, smart-home gear behave, and computers stop crashing. Comfortable with networking, devices, and the inside of a router.',
     skills: ['Networking', 'Smart home', 'Eero', 'Home Assistant'],
     categories: ['it'],
@@ -112,6 +119,7 @@ const SAMPLE_USERS = [
     email: 'grace@helpo.test', name: 'Grace Lee',
     designation: 'Photographer',
     location: 'Miami, FL',
+    lat: 25.7617, lng: -80.1918, // Miami — deliberately far, so radius search excludes her
     bio: 'Event and portrait photographer. Weddings, headshots, real estate, brand shoots. Sony shooter, work fast, deliver fast.',
     skills: ['Event photography', 'Headshots', 'Real estate', 'Lightroom'],
     categories: ['photography'],
@@ -230,7 +238,15 @@ async function main() {
   console.log('[seed] creating users…');
   const passwordHash = await bcrypt.hash(PASSWORD, 10);
   const userDocs = await User.create(
-    SAMPLE_USERS.map((u) => ({ ...u, passwordHash, emailVerified: true }))
+    SAMPLE_USERS.map(({ lat, lng, ...u }) => ({
+      ...u,
+      passwordHash,
+      emailVerified: true,
+      // GeoJSON stores [lng, lat]. Only set when we have coordinates.
+      geo: (typeof lat === 'number' && typeof lng === 'number')
+        ? { type: 'Point', coordinates: [lng, lat] }
+        : undefined,
+    }))
   );
   // Look up by short alias (the part before @)
   const u = Object.fromEntries(

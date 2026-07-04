@@ -170,8 +170,25 @@ This section is the contributor's quick map of what already works. Pair it with 
 - **Attachments**: `POST /api/uploads/file` (`uploadAttachment` multer in `middleware/upload.js`) — broader allowlist than the image-only `POST /api/uploads` (PDF/Office/zip/text), 25 MB. Returns `{ url, name, size, mime }`. Server re-validates attachments (`cleanAttachments` in `orders.js`: must point at `/uploads/`, capped at 12).
 - **Client**: `components/AttachmentUploader.jsx` (multi-file), `components/SubmissionTimeline.jsx` (+ `AttachmentList`), and a shared `SubmissionForm` inside `OrderDetail.jsx`. Helper sees **Submit/Resubmit work**; Seeker sees **Mark work done & release payment** + **Request a revision**; both see the timeline. Notifications: `work_submitted` → seeker, `revision_requested` → helper.
 
+### 7d. Location & "helpers near me" map search (Uber-style radius)
+- **Goal**: browse available helpers on a map within a radius of a point, like Uber's driver view. Only **helpers** are shown (seekers set a location too, but aren't listed on the map).
+- **Availability rule (product decision)**: a helper is "available" and appears on the map **iff they have set a location** (i.e. have a `geo` point). No online/offline toggle, no presence — set a location, you're on the map.
+- **Map stack (keyless, no API key)**: **Leaflet + react-leaflet** on the client with **OpenStreetMap** tiles; geocoding via **OpenStreetMap Nominatim**, proxied through our server. Matches the project's free/keyless philosophy (like the simulated gateway). Swapping to Google/Mapbox later means reimplementing `server/src/lib/geocode.js` + the client map components; nothing else changes.
+- **Model**: `User.geo` is a GeoJSON `Point` (`{ type:'Point', coordinates:[lng, lat] }` — **[lng, lat] order**, GeoJSON spec, NOT [lat,lng]). A `2dsphere` index (`userSchema.index({ geo: '2dsphere' })`) powers the radius query. The subdoc + `coordinates` both default to `undefined` so users without a location aren't written with an empty `coordinates:[]` (which would break the sparse index). `toPublicJSON()` exposes **rounded** `lat`/`lng` (~110 m, `round3`) so we never publish an exact home pin.
+- **Geocode proxy** (`server/src/lib/geocode.js` + `routes/geo.js` at `/api/geo`, public): `GET /search?q=` (place→candidates) and `GET /reverse?lat=&lng=` (coords→label). Server sets a Nominatim-required `User-Agent`/`Referer` and caches results in memory (their policy asks callers to cache + stay ~1 req/s). Optional env overrides `NOMINATIM_URL` / `NOMINATIM_USER_AGENT`.
+- **Radius search**: `GET /api/users/nearby?lat=&lng=&radiusKm=` (default 5 km, capped 50; `optionalAuth` so the viewer is excluded via `_id $ne`). Uses a `$geoNear` aggregation (must be the first stage; returns `distanceMeters`), then enriches with rating + `helpedDone` like `/users/search`. Optional `?q/?skill/?category` refinements. **Declared before the `/:id` catchall** in `users.js` so "nearby" isn't parsed as an id. Only users with a `geo` point can match.
+- **PATCH /me** now accepts `lat`/`lng` alongside `location`; valid pair → sets `geo`, blank/invalid → `$unset geo` (drops the helper off the map).
+- **Client**:
+  - `client/src/lib/geo.js` — `geocodeSearch`, `reverseGeocode`, `getBrowserLocation` (browser Geolocation API for "use my location"; needs HTTPS or localhost + consent), `formatDistance`, `DEFAULT_CENTER` (Boston), `RADIUS_OPTIONS`.
+  - `components/PlaceAutocomplete.jsx` — debounced location typeahead + "My location" button; emits `{label,lat,lng}`. Shared by the search page and the profile picker.
+  - `components/HelperMap.jsx` — Leaflet map: radius `Circle`, centre marker, helper markers, popups. Uses **`L.divIcon` HTML pins** (styled in `index.css`: `.helper-pin`, `.center-pin`) to avoid Leaflet's broken default-marker-image issue under Vite. `FitToRadius` recenters/zooms to the circle.
+  - `components/LocationPicker.jsx` — profile location field: autocomplete + a small map with a **draggable pin** (drag → reverse-geocode to relabel). Used in `ProfileEdit`.
+  - `pages/NearbyHelpers.jsx` at **`/nearby`** — the main experience: location box + radius select, distance-sorted list on the left, sticky map on the right, hover/click syncs list↔map. URL-driven (`?lat&lng&radiusKm&place`) so a search is shareable. Linked from the navbar ("Nearby") and the profile dropdown.
+- **Leaflet CSS** is imported once in `client/src/main.jsx` (`leaflet/dist/leaflet.css`). OSM tiles load directly from the browser (no proxy needed).
+- **NOT here (v1)**: live driver-style movement, ETA/routing, per-helper "available now" toggle (availability == has-a-location), address privacy beyond coordinate rounding.
+
 ### 8. Demo data (seeder)
-- `npm run seed` (or `npm run seed --prefix server`) wipes all collections and creates: 8 users (with designations, skills, socials, two with EUR/BDT display currency), 14 orders covering every status, 22+ bids covering every status, 12+ reviews with mutual ratings, 8 notifications, plus a **wallet per user** with a starting deposit (demo: $1000) and escrow flags set on active/verified orders. Recommended login: `demo@helpo.test` / `helpo1234`.
+- `npm run seed` (or `npm run seed --prefix server`) wipes all collections and creates: 8 users (with designations, skills, socials, two with EUR/BDT display currency, and **map coordinates** — 6 clustered around Boston within 5 km, plus Denver & Miami for out-of-radius variety), 14 orders covering every status, 22+ bids covering every status, 12+ reviews with mutual ratings, 8 notifications, plus a **wallet per user** with a starting deposit (demo: $1000) and escrow flags set on active/verified orders. Recommended login: `demo@helpo.test` / `helpo1234`. Try `/nearby` with a "Boston, MA" search to see the map populated.
 
 ### 9. Operational notes
 - **DNS workaround** in `server/src/index.js` (`dns.setServers(['8.8.8.8','1.1.1.1'])`) is **load-bearing** on the user's network — local resolver refuses SRV lookups for `mongodb+srv://`. Don't remove.
@@ -189,6 +206,8 @@ This section is the contributor's quick map of what already works. Pair it with 
 - **Notifications are polled, not pushed.** Real-time can come with the chat layer later.
 - **Money is single-base-USD with display conversion.** Wallet/ledger amounts are integer USD cents; EUR/BDT are display-only. Don't store non-USD amounts or add per-currency balances without revisiting this.
 - **Payment gateway is a simulation behind `lib/gateway.js`.** To integrate a real provider, implement `charge`/`payout` there — do not scatter provider calls through the wallet/escrow code.
+- **Maps/geocoding are keyless (Leaflet + OpenStreetMap + Nominatim).** Don't add a paid map SDK/API key without asking. Geocoding is isolated in `server/src/lib/geocode.js`; swap providers there. `User.geo` coordinates are stored `[lng, lat]` (GeoJSON) — never flip to `[lat, lng]`.
+- **Helper "availability" for the map == having set a location.** No online/offline toggle or presence tracking. Don't gate map visibility on anything else without asking.
 
 ## What's next on the roadmap
 

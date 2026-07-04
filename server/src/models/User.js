@@ -11,6 +11,25 @@ const socialsSchema = new mongoose.Schema(
   { _id: false }
 );
 
+// GeoJSON Point for map/radius search. Stored as [longitude, latitude] per the
+// GeoJSON spec (NOT [lat, lng]). We only ever set this when we have real
+// coordinates — the subdoc defaults to `undefined` and `coordinates` has no
+// array default, so users without a location aren't written with an empty
+// `coordinates: []`, which would break the sparse 2dsphere index below.
+const geoSchema = new mongoose.Schema(
+  {
+    type: { type: String, enum: ['Point'], default: 'Point' },
+    coordinates: { type: [Number], default: undefined }, // [lng, lat]
+  },
+  { _id: false }
+);
+
+// Round coordinates to ~110 m so we never publish a helper's exact home pin.
+// Precise enough for a 5 km radius search; coarse enough to preserve privacy.
+function round3(n) {
+  return typeof n === 'number' ? Math.round(n * 1000) / 1000 : null;
+}
+
 const userSchema = new mongoose.Schema(
   {
     email: {
@@ -42,6 +61,9 @@ const userSchema = new mongoose.Schema(
     coverUrl: { type: String, default: '' },
     bio: { type: String, default: '', maxlength: 2000 },
     location: { type: String, default: '', trim: true, maxlength: 120 },
+    // Coordinates for the map/"helpers near me" radius search. Set alongside
+    // `location` when the user picks a place. Absent for users who never set one.
+    geo: { type: geoSchema, default: undefined },
     skills: { type: [String], default: [] },
     // Admin-managed category slugs (multi-select). Distinct from `skills`,
     // which remains free-text for specific tools/abilities.
@@ -73,6 +95,11 @@ const userSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
+// 2dsphere index powers the $geoNear radius query in GET /api/users/nearby.
+// Docs without a `geo` field simply aren't indexed (and never match), which is
+// exactly the "only helpers who set a location show up" behaviour we want.
+userSchema.index({ geo: '2dsphere' });
+
 userSchema.methods.comparePassword = function (plain) {
   if (!this.passwordHash) return Promise.resolve(false);
   return bcrypt.compare(plain, this.passwordHash);
@@ -93,6 +120,10 @@ userSchema.methods.toPublicJSON = function () {
     portfolio: this.portfolio,
     socials: this.socials,
     currency: this.currency || 'USD',
+    // Rounded (approximate) coordinates so the profile/map can place a pin
+    // without exposing an exact address. null when no location is set.
+    lat: round3(this.geo?.coordinates?.[1]),
+    lng: round3(this.geo?.coordinates?.[0]),
     emailVerified: this.emailVerified,
     createdAt: this.createdAt,
   };

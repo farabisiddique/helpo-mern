@@ -4,8 +4,12 @@ const User = require('../models/User');
 const Order = require('../models/Order');
 const Review = require('../models/Review');
 const requireAuth = require('../middleware/requireAuth');
+const optionalAuth = require('../middleware/optionalAuth');
 
 const router = express.Router();
+
+const NEARBY_DEFAULT_RADIUS_KM = 5;
+const NEARBY_MAX_RADIUS_KM = 50;
 
 const EDITABLE_FIELDS = ['name', 'designation', 'bio', 'location', 'avatarUrl', 'coverUrl', 'skills', 'categories', 'portfolio', 'socials', 'currency'];
 const CURRENCIES = ['USD', 'EUR', 'BDT'];
@@ -52,7 +56,26 @@ router.patch('/me', requireAuth, async (req, res, next) => {
       return res.status(400).json({ error: `currency must be one of ${CURRENCIES.join(', ')}` });
     }
 
-    const user = await User.findByIdAndUpdate(req.userId, updates, {
+    // Location coordinates travel alongside the `location` label. When both lat
+    // and lng are valid we (re)set the GeoJSON point; when the client sends them
+    // as null/blank (user cleared their location) we $unset geo so the helper
+    // drops off the map. Stored as [lng, lat] per the GeoJSON spec.
+    const unset = {};
+    if (req.body.lat !== undefined || req.body.lng !== undefined) {
+      const lat = Number(req.body.lat);
+      const lng = Number(req.body.lng);
+      const valid =
+        Number.isFinite(lat) && Number.isFinite(lng) &&
+        lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180;
+      if (valid) {
+        updates.geo = { type: 'Point', coordinates: [lng, lat] };
+      } else {
+        unset.geo = '';
+      }
+    }
+
+    const updateDoc = Object.keys(unset).length ? { ...updates, $unset: unset } : updates;
+    const user = await User.findByIdAndUpdate(req.userId, updateDoc, {
       new: true,
       runValidators: true,
     });
@@ -178,6 +201,105 @@ router.get('/search', async (req, res, next) => {
     }
 
     return res.json({ users: enriched.slice(0, 50) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// GET /api/users/nearby — helpers within a radius of a point (the "Uber map").
+//   ?lat, ?lng   (required) centre of the search
+//   ?radiusKm    radius in km (default 5, capped at 50)
+//   ?q, ?skill, ?category   optional refinements
+// Returns helpers ordered nearest-first with a distanceMeters field. Only users
+// who have set a location (and thus have a 2dsphere-indexed `geo`) can match —
+// that's our "available" rule. The viewer themselves is excluded.
+// MUST stay above the `/:id` catchall so "nearby" isn't read as an id.
+router.get('/nearby', optionalAuth, async (req, res, next) => {
+  try {
+    const lat = Number(req.query.lat);
+    const lng = Number(req.query.lng);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng) ||
+        lat < -90 || lat > 90 || lng < -180 || lng > 180) {
+      return res.status(400).json({ error: 'valid lat and lng are required' });
+    }
+
+    let radiusKm = Number(req.query.radiusKm);
+    if (!Number.isFinite(radiusKm) || radiusKm <= 0) radiusKm = NEARBY_DEFAULT_RADIUS_KM;
+    radiusKm = Math.min(radiusKm, NEARBY_MAX_RADIUS_KM);
+    const maxDistance = radiusKm * 1000; // metres
+
+    const { q, skill, category } = req.query;
+    const match = {};
+    if (req.userId && isValidObjectId(req.userId)) {
+      match._id = { $ne: new mongoose.Types.ObjectId(req.userId) };
+    }
+    if (skill) match.skills = String(skill).toLowerCase().trim();
+    if (category) match.categories = String(category).toLowerCase().trim();
+    if (q) {
+      const re = new RegExp(escapeRegex(q), 'i');
+      match.$or = [{ name: re }, { designation: re }, { bio: re }, { skills: re }, { location: re }];
+    }
+
+    // $geoNear must be the first stage and uses the 2dsphere index. It only
+    // returns docs that have a `geo` point, so users without a location are
+    // naturally absent.
+    const found = await User.aggregate([
+      {
+        $geoNear: {
+          near: { type: 'Point', coordinates: [lng, lat] },
+          distanceField: 'distanceMeters',
+          maxDistance,
+          spherical: true,
+          query: match,
+        },
+      },
+      { $limit: 100 },
+    ]);
+
+    const ids = found.map((u) => u._id);
+    const [ratings, helped] = await Promise.all([
+      Review.aggregate([
+        { $match: { revieweeId: { $in: ids } } },
+        { $group: { _id: '$revieweeId', avg: { $avg: '$rating' }, count: { $sum: 1 } } },
+      ]),
+      Order.aggregate([
+        { $match: { helperId: { $in: ids }, status: 'verified' } },
+        { $group: { _id: '$helperId', count: { $sum: 1 } } },
+      ]),
+    ]);
+    const ratingMap = Object.fromEntries(
+      ratings.map((r) => [r._id.toString(), { avg: r.avg, count: r.count }])
+    );
+    const helpedMap = Object.fromEntries(helped.map((r) => [r._id.toString(), r.count]));
+
+    const round3 = (n) => Math.round(n * 1000) / 1000;
+    const helpers = found.map((u) => {
+      const r = ratingMap[u._id.toString()];
+      const [lngC, latC] = u.geo?.coordinates || [null, null];
+      return {
+        id: u._id,
+        name: u.name,
+        designation: u.designation,
+        avatarUrl: u.avatarUrl,
+        location: u.location,
+        skills: u.skills || [],
+        categories: u.categories || [],
+        // Approximate pin (rounded) — never the exact stored coordinate.
+        lat: latC != null ? round3(latC) : null,
+        lng: lngC != null ? round3(lngC) : null,
+        distanceMeters: Math.round(u.distanceMeters),
+        avgRating: r ? Number(r.avg.toFixed(2)) : 0,
+        reviewCount: r ? r.count : 0,
+        helpedDone: helpedMap[u._id.toString()] || 0,
+      };
+    });
+
+    return res.json({
+      center: { lat, lng },
+      radiusKm,
+      count: helpers.length,
+      helpers,
+    });
   } catch (err) {
     next(err);
   }

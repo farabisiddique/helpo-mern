@@ -269,9 +269,16 @@ All endpoints are prefixed `/api`. Auth endpoints return `{ token, user }`. Prot
 | Method | Path | Auth | Description |
 |---|---|---|---|
 | GET | `/users/search` | optional | Search helpers/seekers |
+| GET | `/users/nearby` | optional | Helpers within a radius of lat/lng (map search) |
 | GET | `/users/:id` | optional | Public profile + stats |
-| PATCH | `/users/me` | ✓ | Update profile |
+| PATCH | `/users/me` | ✓ | Update profile (incl. `lat`/`lng` location) |
 | GET | `/users/:id/reviews` | optional | Reviews about this user |
+
+### Geocoding (map)
+| Method | Path | Auth | Description |
+|---|---|---|---|
+| GET | `/geo/search?q=` | public | Place name → candidate coordinates (OpenStreetMap Nominatim) |
+| GET | `/geo/reverse?lat=&lng=` | public | Coordinates → place label |
 
 ### Chat
 | Method | Path | Auth | Description |

@@ -14,6 +14,7 @@ import Wallet from './pages/Wallet';
 import Profile from './pages/Profile';
 import ProfileEdit from './pages/ProfileEdit';
 import HelpersBrowse from './pages/HelpersBrowse';
+import NearbyHelpers from './pages/NearbyHelpers';
 import Search from './pages/Search';
 import Notifications from './pages/Notifications';
 import NotificationsBell from './components/NotificationsBell';
@@ -83,6 +84,9 @@ function NavBar() {
               <Link to="/helpers" className="nav-link menuBarLink fontInter">Helpers</Link>
             </li>
             <li className="nav-item">
+              <Link to="/nearby" className="nav-link menuBarLink fontInter">Nearby</Link>
+            </li>
+            <li className="nav-item">
               <a href="/#about" className="nav-link menuBarLink fontInter">About</a>
             </li>
 
@@ -116,6 +120,9 @@ function NavBar() {
                         </Dropdown.Item>
                         <Dropdown.Item as={Link} to="/helpers" className="userProfileDropdownItem">
                           <i className="bi bi-people"></i> Find helpers
+                        </Dropdown.Item>
+                        <Dropdown.Item as={Link} to="/nearby" className="userProfileDropdownItem">
+                          <i className="bi bi-geo-alt"></i> Helpers near me
                         </Dropdown.Item>
                         <Dropdown.Item as={Link} to="/orders/new" className="userProfileDropdownItem">
                           <i className="bi bi-plus-square"></i> Post a request
@@ -193,6 +200,7 @@ export default function App() {
           <Route path="/orders" element={<OrdersBrowse />} />
           <Route path="/orders/:id" element={<OrderDetail />} />
           <Route path="/helpers" element={<HelpersBrowse />} />
+          <Route path="/nearby" element={<NearbyHelpers />} />
           <Route path="/search" element={<Search />} />
           <Route path="/users/:id" element={<Profile />} />
           {/* Auth required */}

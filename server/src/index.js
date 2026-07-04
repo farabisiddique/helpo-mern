@@ -24,6 +24,7 @@ const categoriesRouter = require('./routes/categories');
 const skillsRouter = require('./routes/skills');
 const walletRouter = require('./routes/wallet');
 const publicRouter = require('./routes/public');
+const geoRouter = require('./routes/geo');
 const mailer = require('./lib/mailer');
 const socketServer = require('./lib/socketServer');
 
@@ -48,6 +49,7 @@ app.use('/api/admin', adminRouter);
 app.use('/api/categories', categoriesRouter);
 app.use('/api/skills', skillsRouter);
 app.use('/api/wallet', walletRouter);
+app.use('/api/geo', geoRouter);
 app.use('/api', publicRouter);
 
 // Serve uploaded files at /uploads/<filename>. Path is intentionally OUTSIDE
